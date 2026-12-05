@@ -1,0 +1,10 @@
+[package]
+name = "winc-vim"
+description = "Vim 模式的无界面部分：按键语法、命令表、命令的解析与求值。无 IO、无线程。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-core = { path = "../winc-core" }

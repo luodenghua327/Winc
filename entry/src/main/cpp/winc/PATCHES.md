@@ -1,0 +1,128 @@
+# winc/ 依赖闭包 vendoring 记录（P1 T005）
+
+本目录是 Winc 上游（`D:\MyApplication\Winc-dev\`，只读）P1 所需 crate 的副本，加 P0 已
+vendor 的三件套（winc-core / winc-emoji / winc-syntax，自 `entry/src/main/cpp/` 平移进来）。
+
+## 来源与结构
+
+- `crates/winc-{app,backend,config,editor,i18n,lsp,preview,search,typeset,vim,version,pty}`：
+  复制自 `Winc-dev/crates/`（GPL-3.0-or-later）。**源码未改动**，改动只有各 crate 的
+  `Cargo.toml`（见下）与源码 cfg 手术（T006，逐文件在本文件登记）。
+- `crates/winc-{core,emoji,syntax}`：P0 M7 vendor 的副本平移自 `entry/src/main/cpp/`，
+  Cargo.toml 保持 P0 的独立清单写法。
+- `VERSION`：复制自 `Winc-dev/VERSION`；winc-version 的
+  `include_str!("../../../VERSION")` 自本目录根解析。
+- 未收录：`winc`（可执行入口，P1 由 winc-ohos cdylib 承担）、`winc-watch`、
+  `winc-server`、`xtask`（构建工具）。
+
+## Cargo.toml 改写（全部 12 个新收录 crate）
+
+上游以 workspace 继承（`xxx.workspace = true`）组织依赖；这里改为独立清单（同 P0 M7）：
+
+1. 去掉 `edition/rust-version/publish/license/repository/homepage/lints` 的 workspace
+   继承，写明实际值；去掉 `[lints]`。
+2. 依赖版本规格与 `Winc-dev/Cargo.toml` 的 `[workspace.dependencies]` 逐一相同；
+   `winit` 与 `cpui-render` 改指本地 fork（`../../../winit`、`../../../cpui-render`）。
+3. 去掉 dev-dependencies 与 `[[bin]]`（winc-pty；`src/main.rs` 保留但不构建），
+   `winc-pty` 加显式 `[lib] path = "src/lib.rs"`。
+4. winc-app 的目标依赖分组调整（ohos 裁剪）：
+   - `all(unix, not(target_os = "macos"))` → `all(unix, not(any(target_os = "macos",
+     target_env = "ohos")))`：zbus / wayland-* / x11-dl / png（X11 窗口图标）/
+     arboard wayland-data-control 在 ohos 上不引入。
+   - `not(target_os = "macos")` 组（arboard image-data、ed25519-dalek）**保留**在
+     ohos：纯 Rust，剪贴板图片与更新签名校验可用。
+5. winit 依赖规格：`{ path = "../../../winit", default-features = false,
+   features = ["rwh_06"] }`——只开 raw-window-handle 0.6；ohos 后端不需要 x11/wayland。
+
+## 源码 cfg 手术（T006，2026-12-05）
+
+模式统一为 `all(unix, not(target_os = "macos"))` → `all(unix, not(any(target_os = "macos",
+target_env = "ohos")))`（等价处逐一注明）。原则：只动编译所必需；子进程/环境变量类代码
+（updates/shell_command/elevated/relaunch/askpass/instance/system::browser）保留原样，
+运行期在 ohos 沙箱自然降级（execve 拒绝）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/lib.rs | `mod color_scheme/portal/trash/wayland/x11` 五个模块门控排除 ohos | 依赖 zbus/wayland-*/x11-dl（Cargo.toml 已排除） |
+| winc-app/src/lib.rs | `run()` 中 color_scheme::watch 注册块排除 ohos | color_scheme 模块不在 |
+| winc-app/src/lib.rs | `is_wayland()` 两个分支的门控改为含 ohos 排除（取反分支同步） | `winit::platform::wayland` 模块不存在（无 wayland feature） |
+| winc-app/src/system.rs | `move_to_trash`：unix 分支排除 ohos，新增 ohos 分支返回 `Unsupported` | trash 模块不在；无回收站 |
+| winc-app/src/system.rs | `reveal_in_file_manager` 的 show_items 后台块与 `show_items` 函数排除 ohos | zbus；ohos 落到 xdg-open spawn（运行期降级） |
+| winc-app/src/app/lifecycle/appearance.rs | `system_theme` 两版本门控互换范围：非 linux-desktop（含 ohos）走 `window.theme()`（ohos 后端返回 None→深色），门户版本排除 ohos | color_scheme 不在 |
+| winc-app/src/app/lifecycle/window.rs | `raise()` 的 wayland::activate 分支及其取反分支排除 ohos | wayland 模块不在；ohos 走 focus_window |
+| winc-app/src/app/lifecycle.rs | `mod window_icon` 排除 ohos | X11 停靠栏图标解码用 png（Cargo.toml 已排除） |
+| winc-app/src/app/lifecycle/events.rs | 建窗时 app_id/激活令牌/X11 图标块排除 ohos | startup_notify/wayland/x11 平台 trait 不存在 |
+| winc-app/src/app/workspace/file_drop.rs | `drop_point()`：x11 查询排除 ohos，新增 ohos 分支绑定返回 `None` 的闭包 | x11-dl 不在；用最后指针位置 |
+| winc-app/src/app/workspace/files.rs | `pick()` 的门户面板块排除 ohos | portal 不在；文件选择由 ArkTS picker 承担（US2/T015） |
+| winc-app/src/credentials.rs | secret_service imp 排除 ohos；内存表 imp 的门控加入 `target_env = "ohos"` | zbus 不在；进程内表兜底（`available()` 为假） |
+
+## P1 ohos 桥接（T014/T016 Rust 侧，2026-12-05）
+
+系统文件面板由 ArkTS 侧承担（US2）。依赖方向：胶水层（winc-ohos cdylib）依赖 winc-app，
+故请求槽与结果回投代理放在 winc-app 的顶层 `ohos` 模块，胶水层经 C ABI 读写（T015 补胶水
+侧导出与 NAPI/ArkTS 编排）。结果经发起窗口自己的 `WindowProxy` 回投
+`UserEvent::Picked/PickFailed`，下游 `on_picked`/`save_picked` 零改动。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/ohos.rs（新增） | 面板请求槽（`PICK_REQUEST` Mutex）、最近工作区兜底槽（`STARTUP_FOLDER`）、`PickPanel`（File/Folder/Save + C ABI 编码）、`put_pick_request`（**pub(crate)**，仅 files.rs 调用）/`take_pick_request`（pub）、`pick_result/pick_failed`（pub，经窗口代理回投）、`put/take_startup_folder`（pub）。`PickRequest` 的 `pick`/`proxy` 字段私有——胶水层只读 `panel`/`name` | 胶水层依赖本 crate，跨 crate 通道的最内层落点；公共面最小化：`proxy` 字段若 pub 会把 `WindowProxy`→`Envelope`→`UserEvent` 整链提升为公共可见（private_interfaces 连锁 8 条警告） |
+| winc-app/src/app/workspace/files.rs | `pick()` 新增 `all(unix, target_env = "ohos")` 分支：`Pick`→`PickPanel` 映射（Open/BackgroundImage/KeyFile/OpenProject/Import*=File；SaveAs/SaveProject/ExportSettings=Save；目录类=Folder）后 `put_pick_request` 入槽 | T014：与 macOS/Linux/Windows 分支同级的 ohos 分支 |
+| winc-app/src/app/workspace.rs | `mod files` 的可见性 `pub(super)` → `pub(crate)` | `crate::ohos` 需引用 `files::Pick`；纯可见性放宽，无行为变化 |
+| winc-app/src/lib.rs | 新增 `#[cfg(target_env = "ohos")] pub mod ohos;`（pub：胶水层 winc-ohos 跨 crate 调用）；`run()` 在 `restored_folder` 判定后新增 ohos 兜底块：无命令行目标、无上次项目、无现场时消费 `take_startup_folder()` 打开侧栏（与命令行目录目标同一入口 `editor.open_folder`） | T016：dataPreferences 最近授权工作区的 Rust 消费端；有现场时现场优先，不消费兜底路径 |
+
+
+未改动但已核对（ohos 上 `target_os = "linux"` 为真，以下均为子进程/环境变量/字符串类，
+编译无碍、运行期自然降级）：`elevated.rs`（pkexec）、`shell_command.rs`（AppImage 探测）、
+`relaunch.rs`、`instance.rs`（激活令牌环境变量）、`updates`（curl 子进程 + ed25519 纯 Rust）、
+`selected.rs`/`clipboard.rs`（arboard x11rb 走 dl-libx11 dlopen，运行期连接失败即返回 None）、
+`system/browser.rs`（xdg-open）、`app.rs`（cfg_attr only）。
+
+## P1 ohos 字体兜底（T013 前置崩溃修复，2026-12-05）
+
+上轮真机验证发现启动 2s 后确定性崩溃（SIGABRT×2）：`run()` 里
+`cpui_render::FontSystem::new(&app::font_set(&config))` 在 ohos 上失败——cpui-render 的
+fontconfig 桩恒报不可用，`Platform::Unix` 的固定候选（`/usr/share/fonts/...`）设备不存在
+→ `Error::NoFont` → `eprintln!` 后 `std::process::exit(1)` → appspawn 拦截转 abort。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/app/lifecycle/appearance.rs | `font_set()` 新增 `#[cfg(target_env = "ohos")]` 兜底：未配置编辑区字体时注入 `FontSpec::Path("/system/fonts/NotoSansMono[wdth,wght].ttf")`；未配置界面字体时经新增 `ohos_ui_fonts()`（cfg ohos）注入 `HarmonyOS_Sans_SC.ttf` → `NotoSansCJK-Regular.ttc`（P0 真机验证过的路径，缺文件由渲染层跳过） | 设备无 fontconfig 且 Unix 固定候选不存在，显式路径兜底让 `FontSystem::new` 成功；仅 ohos 生效，其他平台零行为变化 |
+
+预置的 ohos 行为决策（无源码改动）：`system_theme` 深色兜底、pick 无操作、trash Unsupported、
+PRIMARY 选区写入运行期失败。
+
+## P1 ohos 面板请求轮询/消费拆分（T017 前置真机 bug 修复，2026-12-05）
+
+真机验证发现选择结果永远静默丢失：T014 的 `take_pick_request` 让胶水层轮询时**取走**了整个
+请求（含 `pick` 与窗口代理），回投（`pick_result`/`pick_failed`）时槽已空直接 return——
+ArkTS picker 正常返回，Rinux 侧无任何反应。改为「轮询只读、回投才消费」：
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/ohos.rs | `PickRequest` 增加 `polled` 标记；`take_pick_request` 重命名为 `poll_pick_request`（只读 `panel`/`name`，同一请求经 `polled` 只上报一次，不消费）；`pick_result`/`pick_failed` 内部经 `take()` 消费整个请求 | 轮询-回投两阶段共享同一请求：轮询阶段消费会丢掉回投所需的 `pick`/`proxy` |
+| winc-ohos/src/lib.rs（自研胶水层，非 vendor） | `winc_ohos_take_pick_request` 改调 `poll_pick_request` | 对应上条改名 |
+
+## P1 ohos 同目录重开恢复（T017 真机验证，2026-12-05）
+
+授权失效降级（如 `bm uninstall -k` 清 grant 后启动）后文件树为空：`Workspace::open_later`
+的根目录后台读取失败（EPERM）时根目录**不进缓存**，此后没有任何路径会再读它——`scan` 只挑
+已缓存目录，重建行也只对要显示的目录补读。用户重新授权后以同一目录再次「打开文件夹」走
+`switch_folder` 的 same-root 分支，原实现只 `show_files()`，树仍为空。修复（真机验证通过，
+证据 docs/p1_t17_recovery_*.jpeg）：
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-editor/src/workspace/tree.rs | `Workspace` 新增 `pub fn want_root()`：把根目录重新排入 `missing.want` 后台读取队列 | 失败的根目录不在缓存里，需要显式重新排队；根目录已缓存时只是无害地后台重读 |
+| winc-app/src/app/workspace/session.rs | `switch_folder` same-root 分支：`apply_project` 后新增 `ws.want_root()` + `restart_exited_watcher()` + `fetch_tree()`（原 `show_files()` 保留） | 重新授权后同目录重开时补上根目录的后台读取与树重建；`fetch_tree`（watch.rs）经 `take_missing`→`spawn_scan` 把读取交给后台线程，完成后经 `UserEvent::TreeScanned` 回到界面线程 |
+
+## P1 外部删除提示（T021 真机验证修复，2026-12-05）
+
+真机验证发现：打开的文件被外部删除（`rm`）且缓冲区有未保存修改时，界面无任何提示——上游
+的删除提示在 `auto_save()`（files.rs）里，被 `config.auto_save != Off` 早退门控，默认
+`AutoSave::Off` 下永不可达；`Document::check_disk_with(None)`（文件不存在）按「保留文档，
+不当作修改」静默返回 `Unchanged`。缓冲区内容安全（Ctrl+S 会重新创建文件，无丢失），但缺少
+任务要求的「明确提示」。修复（真机验证通过，证据 docs/p1_t21_deleted_notice*.jpeg）：
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/app/workspace/watch.rs | `poll_rereads` 的 `DiskBack::Checked` 分支：`metadata.is_none() && doc.is_dirty() && doc.deleted_on_disk()` 时经 `deleted_told.insert(id)` 去重后发 `NoticeKind::Warning`（消息与 `auto_save` 相同：`workspace-deleted-on-disk-key`/`workspace-deleted-on-disk`）；`metadata.is_some()` 时 `deleted_told.remove(&id)`（文件恢复后再次删除可重新提示） | 把删除提示从自动保存路径移到监视器磁盘核对路径：无论 auto_save 配置如何都提示一次；与 `auto_save` 共用 `deleted_told` 去重集合；`doc` 借用在 `self.notify` 前结束（NLL），无借用冲突 |

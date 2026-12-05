@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "c437cd2e-8eda-4bbc-8cb6-272e142034eb",
+    "createdAt": "2026-12-04T11:31:28.037Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m5_picker.jpeg",
+      "sha256": "4c7618308439049ad43c02f53a8bec01600fdccf8bfa2e1e7fa08050295d3349"
+    },
+    "requirements": {
+      "text": "检查截图：1) 是否弹出了系统文件/文件夹选择器窗口（描述其标题和界面结构，比如左侧目录树、文件列表等）；2) 选择器当前显示的是什么位置（比如桌面/文档/下载 等）；3) 'label' 应用窗口是否还在。简要回答。",
+      "sha256": "783071e66490b8e58a58713269886b168b8983efdaafecbb14b0523a604c9778"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "文件选择器窗口",
+        "visual_evidence": "屏幕中央显示的模态对话框，标题为“选择路径”，包含左侧导航栏、中间文件列表和底部操作按钮。",
+        "component_candidates": [
+          {
+            "name": "FilePicker",
+            "confidence": 0.95,
+            "reason": "这是 ArkUI 中用于打开系统文件选择器的标准组件，界面特征（如左侧目录树、中间列表、底部确认/取消按钮）与截图完全一致。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "左侧导航栏",
+        "visual_evidence": "窗口左侧的垂直区域，包含“最近”、“快速访问”、“存储位置”等分类，以及“系统”、“个人”、“网络”等具体路径入口。",
+        "component_candidates": [
+          {
+            "name": "Navigation",
+            "confidence": 0.8,
+            "reason": "用于展示层级导航结构，允许用户在不同存储位置间切换。"
+          },
+          {
+            "name": "List",
+            "confidence": 0.7,
+            "reason": "如果作为简单的列表项展示，也可以由 List 组件实现。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "文件列表区域",
+        "visual_evidence": "窗口中间的主要区域，以表格形式展示文件名（如 .workbuddy, .xiaoyi）、修改日期和类型（文件夹）。",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "用于展示可滚动的文件条目列表，支持多列布局（名称、日期、类型）。"
+          },
+          {
+            "name": "Grid",
+            "confidence": 0.6,
+            "reason": "如果视图模式切换为图标模式，可能会使用 Grid，但在当前列表视图下 List 更合适。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "底部操作按钮",
+        "visual_evidence": "窗口右下角的两个按钮，分别为灰色的“取消”和蓝色的“选择”。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的操作按钮，用于确认选择或取消操作。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "顶部工具栏",
+        "visual_evidence": "文件列表上方的区域，包含“新建”、“排序”、“查看”等图标和文字按钮。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "通常使用 Row 布局容器来水平排列这些功能图标和文本。"
+          },
+          {
+            "name": "Toolbar",
+            "confidence": 0.7,
+            "reason": "语义上属于工具栏区域，但在 ArkUI 中通常由基础布局组件组合实现。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "label 应用窗口",
+        "visual_evidence": "文件选择器窗口后方可见的另一个窗口，标题栏显示“label”，内容包含彩色方块网格。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.9,
+            "reason": "这是操作系统层面的窗口容器，在 ArkUI 中对应应用的主窗口。"
+          },
+          {
+            "name": "Grid",
+            "confidence": 0.8,
+            "reason": "窗口内部可见的彩色方块排列，极有可能是由 Grid 组件构成的。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "系统弹出了文件/文件夹选择器窗口，标题为“选择路径”。",
+      "选择器当前显示的位置是“个人”目录（路径栏显示“个人”），左侧导航栏高亮选中了“个人”。",
+      "背景中可见名为“label”的应用窗口，处于非激活状态，被文件选择器遮挡。"
+    ],
+    "uncertainties": []
+  }
+}

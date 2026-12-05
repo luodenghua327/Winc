@@ -1,0 +1,98 @@
+[package]
+name = "winc-app"
+description = "winc 桌面程序的实现：窗口、布局、圆角风格界面、输入处理。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-emoji = { path = "../winc-emoji" }
+winc-backend = { path = "../winc-backend" }
+winc-config = { path = "../winc-config" }
+winc-core = { path = "../winc-core" }
+winc-syntax = { path = "../winc-syntax" }
+# P1：指向本地 fork（离屏渲染 + OHOS 裁剪，见 cpui-render/Cargo.toml 头注释）。
+cpui-render = { path = "../../../cpui-render" }
+cpui-icons = "0.1"
+winc-editor = { path = "../winc-editor" }
+winc-lsp = { path = "../winc-lsp" }
+winc-preview = { path = "../winc-preview" }
+winc-typeset = { path = "../winc-typeset" }
+winc-vim = { path = "../winc-vim" }
+winc-pty = { path = "../winc-pty" }
+winc-i18n = { path = "../winc-i18n" }
+winc-version = { path = "../winc-version" }
+# P1：指向本地 fork（winit 0.30.13 + OHOS 后端，见 winit/PATCHES.md）。
+# 只开 rwh_06：ohos 后端不需要 x11/wayland；linux 宿主构建不在 P1 范围。
+winit = { path = "../../../winit", default-features = false, features = ["rwh_06"] }
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+arboard = { version = "3", default-features = false }
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+unicode-segmentation = "1"
+roxmltree = "0.20"
+tempfile = "3"
+
+# 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "objc2"] }
+security-framework = { version = "2.11", default-features = false }
+
+# 其他 Unix 平台（P1 起排除 ohos：无 D-Bus/Wayland/X11，桌面门户与激活令牌不可用）。
+[target.'cfg(all(unix, not(any(target_os = "macos", target_env = "ohos"))))'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11-dl = "2.21"
+png = "0.18"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
+# Windows：系统文件对话框、回收站、COM 接口等。
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
+sha2 = { version = "0.10", default-features = false }
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+windows-core = { version = "0.62", default-features = false }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# 非 macOS 平台：读剪贴板中的图片、应用内更新签名校验（P1 保留在 ohos：纯 Rust 实现）。
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }

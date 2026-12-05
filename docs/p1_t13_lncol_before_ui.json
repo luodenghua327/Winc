@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "bd6daff8-b901-4e73-bca8-b212220e4d6d",
+    "createdAt": "2026-12-04T21:06:23.195Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_lncol_before_8x.png",
+      "sha256": "76237e68630386d7f62ab36860a47cfd0e5dd9c9c9fdce3c75be8a845544849a"
+    },
+    "requirements": {
+      "text": "This is an 8x-upscaled crop of a code editor status bar cursor position indicator (line:column, e.g. \"1:25\" or \"31:1\"). Transcribe the EXACT text — every digit and colon. The text is light-on-dark, small monospace font.",
+      "sha256": "3a603230ab491afbad54a9af839b8d684951f12c23a32284c92c0d8814e6b40a"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 800,
+      "height": 400
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "状态栏文本",
+        "visual_evidence": "深色背景上显示的浅色文本 '1:6' 和 'L'，呈现为代码编辑器状态栏中的光标位置指示器。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示状态栏中的文本信息，如行号、列号或状态标识。"
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "用于水平排列 '1:6' 和 'L' 这两个文本元素。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "图像显示的是代码编辑器状态栏的一部分，包含光标位置信息。",
+      "文本采用等宽字体，颜色为浅灰色，背景为深色。"
+    ],
+    "uncertainties": []
+  }
+}

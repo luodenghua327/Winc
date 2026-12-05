@@ -1,0 +1,16 @@
+[package]
+name = "winc-typeset"
+description = "Markdown 预览的排版：把解析后的块排成带位置的文字、图形和图片。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-emoji = { path = "../winc-emoji" }
+winc-preview = { path = "../winc-preview" }
+cpui-render = { path = "../../../cpui-render" }
+winc-syntax = { path = "../winc-syntax" }
+winc-core = { path = "../winc-core" }
+icu_segmenter = { version = "2", default-features = false, features = ["compiled_data"] }
+winc-i18n = { path = "../winc-i18n" }

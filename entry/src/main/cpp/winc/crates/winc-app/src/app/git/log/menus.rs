@@ -1,0 +1,405 @@
+//! 提交和改动文件的菜单（含复制补丁、与本地版本比较），以及执行前要确认的操作。
+
+use winc_editor::git::TagTarget;
+use winc_editor::git::recent::Side;
+use winc_i18n::t;
+
+use super::*;
+use crate::app::NoticeKind;
+use crate::app::input::context_menu::CommitActions;
+
+/// 返回引用 `reference` 的标签名；不是标签时返回 `None`。
+pub(in crate::app) fn tag_name(reference: &Ref) -> Option<&str> {
+    match reference {
+        Ref::Tag(name) => Some(name),
+        _ => None,
+    }
+}
+
+impl App {
+    /// 把文件 `path` 在详情里的版本（选中的提交；比较两个版本时是新的一边）和工作区里的版本
+    /// 并排比较，在后台读取，打开为新标签（见 [`Loaded::LocalDiff`]）。
+    pub(super) fn compare_log_file_with_local(&mut self, path: PathBuf) {
+        let Some(root) = self.active_log_root().map(Path::to_path_buf) else {
+            return;
+        };
+        let view = self.log_view();
+        let rev = view.and_then(|v| match &v.compare {
+            Some(c) => Some(c.to.clone()),
+            None => v.selected_oid().map(str::to_owned),
+        });
+        let Some(rev) = rev else {
+            return;
+        };
+        let name = winc_editor::display_name(&path).into_owned();
+        let title = t!(
+            "git-log-local-diff-title",
+            name = name.as_str(),
+            rev = short(&rev)
+        );
+        let sender = self.git.log.results.0.clone();
+        self.spawn_git(UserEvent::GitLog, move |tool| {
+            let view = tool
+                .map_err(|e| unusable(&e))
+                .and_then(|git| local_diff(&git, &root, &rev, &path))
+                .map(Box::new);
+            let _ = sender.send(Loaded::LocalDiff { title, view });
+        });
+    }
+
+    /// 在后台取仓库 `root` 中提交 `oid` 的补丁，取到后复制到剪贴板（见 [`Loaded::Patch`]）。
+    pub(super) fn copy_log_patch(&mut self, root: PathBuf, oid: String) {
+        let sender = self.git.log.results.0.clone();
+        self.spawn_git(UserEvent::GitLog, move |tool| {
+            let result = match tool {
+                Ok(git) => git.commit_patch(&root, &oid, &Cancel::default()),
+                Err(e) => Err(unusable(&e)),
+            };
+            let _ = sender.send(Loaded::Patch { oid, result });
+        });
+    }
+
+    /// 右键点在日志的一个提交上：选中它，返回它的提交号。
+    pub(in crate::app) fn log_context_target(&mut self, x: f32, y: f32) -> Option<String> {
+        if !self.log_active() {
+            return None;
+        }
+        let (LogTarget::Row(row) | LogTarget::Avatar(row)) =
+            crate::layout::hit(&self.hits.log, x, y)?
+        else {
+            return None;
+        };
+        self.focus = self.log_focus();
+        self.select_log_row(row);
+        let view = self.log_view()?;
+        Some(view.commits.get(row)?.oid.clone())
+    }
+
+    /// 提交号是 `oid` 的提交：`in_log` 时在显示着的日志里找，否则在提交视图的提交历史里找。
+    pub(in crate::app) fn log_commit(&self, oid: &str, in_log: bool) -> Option<Commit> {
+        if !in_log {
+            return self.history_commit(oid).map(|(commit, _)| commit);
+        }
+        let view = self.log_view()?;
+        view.commits.iter().find(|c| c.oid == oid).cloned()
+    }
+
+    /// 当前分支名；分离的 `HEAD` 时是「HEAD」。
+    pub(in crate::app) fn current_branch_label(&self) -> String {
+        self.git
+            .branches
+            .iter()
+            .find(|b| b.current)
+            .map_or_else(|| "HEAD".to_owned(), |b| b.name.clone())
+    }
+
+    /// 签出提交 `oid` 时签出的本地分支（菜单里写「签出「dev」」用）；`in_log` 见
+    /// [`Self::log_commit`]。
+    pub(in crate::app) fn log_checkout_branch(&self, oid: &str, in_log: bool) -> Option<String> {
+        local_branch(&self.log_commit(oid, in_log)?)
+    }
+
+    /// 日志（`in_log`）或提交历史里提交 `oid` 的菜单里哪些操作可用。
+    ///
+    /// 另一个 Git 操作还在运行，或者正停在合并、变基中间时，会修改仓库的操作都不可用；撤销、推送、
+    /// 修正和压缩只在日志与提交视图是同一个仓库时可用。提交历史属于提交视图所在的仓库，其中只有
+    /// 尚未拉取的提交不在当前分支上。
+    pub(in crate::app) fn log_commit_actions(&self, oid: &str, in_log: bool) -> CommitActions {
+        let status = self.git.status.as_ref();
+        let busy =
+            self.git.branch.running.is_some() || status.is_some_and(|s| s.operation.is_some());
+        let same = !in_log || self.active_log_root() == self.git.root.as_deref();
+        let on_branch = self.git.branches.iter().any(|b| b.current && !b.remote);
+        let view = (self.log_view()).filter(|_| in_log);
+        let commits = view.map_or(&[][..], |v| v.commits.as_slice());
+        let on_head = match view {
+            Some(view) => view.on_head(oid),
+            None => (self.history_commit(oid)).map(|(_, side)| side != Side::Incoming),
+        };
+        CommitActions {
+            enabled: !busy,
+            undo: same && self.commit_undoable().is_some_and(|l| l.oid == oid),
+            push: same && on_branch && !self.git.remotes.is_empty(),
+            on_head,
+            child: commits.iter().any(|c| c.parents.iter().any(|p| p == oid)),
+            parent: commits
+                .iter()
+                .any(|c| c.oid == oid && !c.parents.is_empty()),
+            changes: same && status.is_some_and(|s| !s.entries.is_empty()),
+            in_log,
+        }
+    }
+
+    /// 编辑日志里选中的提交的说明（快捷键）；不能编辑时说明原因。
+    pub(in crate::app) fn reword_selected_commit(&mut self) {
+        let view = self.log_view();
+        let Some(oid) = view.and_then(|v| v.selected_oid()).map(str::to_owned) else {
+            return;
+        };
+        let actions = self.log_commit_actions(&oid, true);
+        if actions.on_head == Some(false) {
+            self.notify(NoticeKind::Warning, t!("git-rebase-not-on-branch"));
+        } else if actions.enabled {
+            self.run_log_commit_command(MenuCommand::LogReword, &oid, true);
+        }
+    }
+
+    /// 日志（`in_log`）或提交历史里提交 `oid` 的右键菜单选了 `command`。
+    ///
+    /// 会改仓库的事走分支操作同一套：后台运行、同一时刻只做一件、状态栏说结论、失败右上角说
+    /// 原因；做完仓库状态一刷新，日志和提交历史自己重取。
+    pub(in crate::app) fn run_log_commit_command(
+        &mut self,
+        command: MenuCommand,
+        oid: &str,
+        in_log: bool,
+    ) {
+        let Some(commit) = self.log_commit(oid, in_log) else {
+            return;
+        };
+        let reads = matches!(
+            command,
+            MenuCommand::LogCopyOid
+                | MenuCommand::LogCopyShortOid
+                | MenuCommand::LogCopyMessage
+                | MenuCommand::LogCopyPatch
+                | MenuCommand::LogGoTo
+                | MenuCommand::LogGoToChild
+                | MenuCommand::LogGoToParent
+                | MenuCommand::LogCompareRevision
+        );
+        if !reads && in_log {
+            self.follow_log_root();
+        }
+        let oid = oid.to_owned();
+        let tag = short(&oid).to_owned();
+        // 合并提交拣选、撤销时按第一个父提交算（`-m 1`）。
+        let merge = commit.parents.len() > 1;
+        match command {
+            MenuCommand::LogCheckout => match local_branch(&commit) {
+                Some(branch) => self.git_operate(
+                    t!("git-op-checkout", name = branch.as_str()),
+                    move |git, root| git.operate(root, &["switch", "--end-of-options", &branch]),
+                ),
+                None => self.confirm_log(LogConfirmed::Detach(oid)),
+            },
+            // 从完整的提交号建：仓库大了，前 7 位可能认不出是哪个提交。
+            MenuCommand::LogNewBranch => self.open_branch_dialog(None, Some(oid)),
+            MenuCommand::LogNewWorktree => self.new_worktree_at(oid, local_branch(&commit)),
+            MenuCommand::LogNewTag => self.open_tag_prompt(oid),
+            MenuCommand::LogInteractiveRebase => self.start_interactive_rebase(oid),
+            MenuCommand::LogReword => self.start_reword(oid),
+            MenuCommand::LogFixup => self.start_commit_into(oid, false),
+            MenuCommand::LogSquashInto => self.start_commit_into(oid, true),
+            MenuCommand::LogDropCommit => self.start_drop_commit(oid),
+            MenuCommand::LogPushUpTo => self.start_push_up_to(oid),
+            MenuCommand::LogUndoCommit => {
+                if let Some(last) = self.commit_undoable().filter(|l| l.oid == oid).cloned() {
+                    self.confirm_undo_commit(&last);
+                }
+            }
+            MenuCommand::LogTag(op, i) => {
+                let tag = commit.refs.iter().filter_map(tag_name).nth(i);
+                if let Some(name) = tag {
+                    self.run_tag_op(op, name.to_owned());
+                }
+            }
+            MenuCommand::LogCherryPick => self.git_operate(
+                t!("git-op-cherry-pick", commit = tag.as_str()),
+                move |git, root| {
+                    let mut args = vec!["cherry-pick"];
+                    if merge {
+                        args.extend(["-m", "1"]);
+                    }
+                    args.extend(["--end-of-options", &oid]);
+                    git.operate(root, &args)
+                },
+            ),
+            MenuCommand::LogRevert => self.git_operate(
+                t!("git-op-revert", commit = tag.as_str()),
+                move |git, root| {
+                    let mut args = vec!["revert", "--no-edit"];
+                    if merge {
+                        args.extend(["-m", "1"]);
+                    }
+                    args.extend(["--end-of-options", &oid]);
+                    git.operate(root, &args)
+                },
+            ),
+            MenuCommand::LogResetSoft | MenuCommand::LogResetMixed => {
+                let mode = if command == MenuCommand::LogResetSoft {
+                    "--soft"
+                } else {
+                    "--mixed"
+                };
+                let branch = self.current_branch_label();
+                self.git_operate(
+                    t!("git-op-reset", branch = branch, commit = tag.as_str()),
+                    // 提交号在 `--` 之前、不会被当成选项（完整的十六进制提交号不以 `-` 开头）；
+                    // 较旧的 git 2.39 的 `reset` 不支持 `--end-of-options`。
+                    move |git, root| git.operate(root, &["reset", mode, &oid, "--"]),
+                );
+            }
+            MenuCommand::LogResetHard => self.confirm_log(LogConfirmed::ResetHard(oid)),
+            MenuCommand::LogCopyOid => {
+                self.flash(t!("git-log-copied-oid", commit = tag.as_str()));
+                self.set_clipboard(oid, false);
+            }
+            MenuCommand::LogCopyShortOid => {
+                self.flash(t!("git-log-copied-short-oid", commit = tag.as_str()));
+                self.set_clipboard(tag, false);
+            }
+            MenuCommand::LogGoTo => self.open_go_to_revision(),
+            MenuCommand::LogGoToChild | MenuCommand::LogGoToParent => {
+                let row =
+                    (self.log_view()).and_then(|v| v.commits.iter().position(|c| c.oid == oid));
+                if let Some(row) = row {
+                    self.select_log_row(row);
+                    self.go_to_log_relative(command == MenuCommand::LogGoToParent);
+                }
+            }
+            MenuCommand::LogCompareRevision => self.open_compare_revision(oid),
+            MenuCommand::LogCopyPatch => {
+                let root = match in_log {
+                    true => self.active_log_root().map(Path::to_path_buf),
+                    false => self.git.root.clone(),
+                };
+                if let Some(root) = root {
+                    self.copy_log_patch(root, oid);
+                }
+            }
+            MenuCommand::LogShowInLog => self.git_show_log_at(&oid),
+            // 提交历史中没有读取过完整的说明：在后台读取后复制。
+            MenuCommand::LogCopyMessage if !in_log => self.copy_history_message(oid),
+            MenuCommand::LogCopyMessage => {
+                let message = self
+                    .log_doc()
+                    .and_then(|d| d.log.as_deref()?.details.clone())
+                    .filter(|d| d.oid == oid)
+                    .and_then(|d| d.message)
+                    .unwrap_or(commit.subject);
+                self.flash(t!("git-log-copied-message"));
+                self.set_clipboard(message, false);
+            }
+            _ => {}
+        }
+        self.request_redraw();
+    }
+
+    /// 先请用户确认（[`App::show_confirm`]），确认后执行 `op`；没有窗口时（测试中）直接执行。
+    pub(in crate::app) fn confirm_log(&mut self, op: LogConfirmed) {
+        let branch = self.current_branch_label();
+        let (message, detail, action) = match &op {
+            LogConfirmed::Detach(oid) => (
+                t!("git-log-detach-confirm", commit = short(oid)),
+                t!("git-log-detach-confirm-detail").to_owned(),
+                t!("git-log-detach-confirm-button"),
+            ),
+            LogConfirmed::CheckoutTag(name) => (
+                t!("git-tag-checkout-confirm", name = name.as_str()),
+                t!("git-log-detach-confirm-detail").to_owned(),
+                t!("git-log-detach-confirm-button"),
+            ),
+            LogConfirmed::ResetHard(oid) => {
+                let (b, c) = (branch.as_str(), short(oid));
+                (
+                    t!("git-log-reset-hard-confirm", branch = b, commit = c),
+                    t!("git-log-reset-hard-confirm-detail", branch = b),
+                    t!("git-log-reset-hard-confirm-button"),
+                )
+            }
+            LogConfirmed::DeleteTag(name, target) => {
+                let name = name.as_str();
+                match target {
+                    TagTarget::Local => (
+                        t!("git-tag-delete-confirm", name = name),
+                        t!("git-tag-delete-confirm-detail").to_owned(),
+                        t!("git-tag-delete-confirm-button"),
+                    ),
+                    TagTarget::Remote => (
+                        t!("git-tag-delete-remote-confirm", name = name),
+                        t!("git-tag-delete-remote-confirm-detail").to_owned(),
+                        t!("git-tag-delete-confirm-button"),
+                    ),
+                }
+            }
+            LogConfirmed::RemoveRemote(name) => (
+                t!("git-remote-remove-confirm", name = name.as_str()),
+                t!("git-remote-remove-confirm-detail").to_owned(),
+                t!("git-remote-remove-confirm-button"),
+            ),
+            LogConfirmed::DropCommit(plan) => super::super::rewrite::drop_prompt(plan),
+            // 删除储藏、分支的确认在分支菜单中进行，不经过这里。
+            LogConfirmed::DropStash(_)
+            | LogConfirmed::DropStashes(_)
+            | LogConfirmed::DeleteBranch(..) => {
+                return self.run_log_confirmed(op);
+            }
+        };
+        if self.window.handle.is_some() {
+            self.show_confirm(&message, &detail, action, move |ok| {
+                ok.then(|| UserEvent::GitLogConfirmed(op.clone()))
+            });
+            return;
+        }
+        self.run_log_confirmed(op);
+    }
+
+    /// 确认框上确认了 `op`。
+    pub(in crate::app) fn run_log_confirmed(&mut self, op: LogConfirmed) {
+        // 只有从日志发起的操作在日志标签的仓库里执行；分支、标签、储藏和远程仓库的操作从当前
+        // 仓库的列表发起，活动标签属于另一个仓库时不能换过去。
+        if op.starts_in_log() {
+            self.follow_log_root();
+        }
+        match op {
+            LogConfirmed::CheckoutTag(name) => {
+                // 写全引用：标签与分支同名时不会签出成分支。
+                let target = format!("refs/tags/{name}");
+                self.git_operate(
+                    t!("git-op-checkout", name = name.as_str()),
+                    move |git, root| {
+                        git.operate(root, &["switch", "--detach", "--end-of-options", &target])
+                    },
+                );
+            }
+            LogConfirmed::Detach(oid) => {
+                let tag = short(&oid).to_owned();
+                self.git_operate(
+                    t!("git-op-checkout-commit", commit = tag.as_str()),
+                    move |git, root| {
+                        git.operate(root, &["switch", "--detach", "--end-of-options", &oid])
+                    },
+                );
+            }
+            LogConfirmed::ResetHard(oid) => {
+                let (tag, branch) = (short(&oid).to_owned(), self.current_branch_label());
+                self.git_operate(
+                    t!("git-op-reset-hard", branch = branch, commit = tag.as_str()),
+                    move |git, root| {
+                        // 提交号同样放在 `--` 之前，理由见软重置、混合重置的注释。
+                        git.operate(root, &["reset", "--hard", &oid, "--"])
+                    },
+                );
+            }
+            LogConfirmed::DropStash(stash) => {
+                self.git_operate(
+                    t!("git-op-stash-drop", name = stash.name.as_str()),
+                    move |git, root| git.stash(root, "drop", &stash.oid),
+                );
+            }
+            LogConfirmed::DropStashes(confirmed) => {
+                let (root, oids) = *confirmed;
+                if self.git.root.as_ref() == Some(&root) {
+                    self.git_operate(t!("git-op-stash-drop-all").into(), move |git, root| {
+                        git.drop_stashes(root, &oids)
+                    });
+                }
+            }
+            LogConfirmed::DeleteBranch(name, force) => self.run_delete_branch(name, force),
+            LogConfirmed::DeleteTag(name, target) => self.delete_tag(name, target),
+            LogConfirmed::RemoveRemote(name) => self.remove_remote(name),
+            LogConfirmed::DropCommit(plan) => self.drop_commit(*plan),
+        }
+    }
+}

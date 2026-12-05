@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "84466f91-4fec-4e6d-85af-d436fbde45dc",
+    "createdAt": "2026-12-04T22:27:25.838Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_find.png",
+      "sha256": "d444a7ee50beecb94044b9cc069eb4844f5ecfe30066cd79277adeb9961a3572"
+    },
+    "requirements": {
+      "text": "这是编辑器顶部的查找/搜索控件区域截图。请识别其中的输入框、按钮和文字内容。",
+      "sha256": "1fa831229771fe74f72fbeee2324a486600194ac32d53a0f200d25d8bf937f6d"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 980,
+      "height": 220
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "搜索输入框",
+        "visual_evidence": "左侧包含一个输入区域，显示有光标和字符 'f'，用于输入搜索内容。",
+        "component_candidates": [
+          {
+            "name": "TextInput",
+            "confidence": 0.95,
+            "reason": "用于接收用户输入的文本内容，是搜索功能的核心组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "折叠/展开按钮",
+        "visual_evidence": "输入框左侧有一个向右的箭头图标（>），通常用于展开或收起搜索面板。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个可点击的图标按钮，用于触发界面布局的切换。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "匹配计数文本",
+        "visual_evidence": "显示文本 '1/1'，表示当前匹配项的位置和总数。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于展示静态或动态的文本信息。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "大小写敏感切换按钮",
+        "visual_evidence": "显示 'Aa' 图标，用于切换搜索是否区分大小写。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个功能切换按钮，点击可改变搜索模式。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "全字匹配切换按钮",
+        "visual_evidence": "显示 'ab' 且下方有下划线的图标，用于切换是否进行全字匹配搜索。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个功能切换按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "正则表达式切换按钮",
+        "visual_evidence": "显示 '.*' 图标，用于切换是否使用正则表达式进行搜索。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个功能切换按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "上一个匹配项按钮",
+        "visual_evidence": "显示向上的箭头图标（^），用于跳转到上一个搜索结果。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个导航按钮，用于在搜索结果中向上移动。"
+          }
+        ]
+      },
+      {
+        "id": "component-8",
+        "name": "下一个匹配项按钮",
+        "visual_evidence": "显示向下的箭头图标（v），用于跳转到下一个搜索结果。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个导航按钮，用于在搜索结果中向下移动。"
+          }
+        ]
+      },
+      {
+        "id": "component-9",
+        "name": "过滤按钮",
+        "visual_evidence": "显示漏斗形状的图标，通常用于应用搜索过滤器。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "这是一个功能按钮，用于触发过滤操作。"
+          }
+        ]
+      },
+      {
+        "id": "component-10",
+        "name": "关闭按钮",
+        "visual_evidence": "最右侧显示 'X' 图标，用于关闭搜索栏。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "这是一个标准的关闭操作按钮。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个典型的代码编辑器或文本编辑器的查找/搜索工具栏。",
+      "界面采用深色模式（Dark Mode）。",
+      "布局为水平排列，包含输入区和一系列功能图标按钮。"
+    ],
+    "uncertainties": []
+  }
+}

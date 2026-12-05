@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "0c5bc50a-017d-4ce9-98a8-5618940b2600",
+    "createdAt": "2026-12-04T21:05:28.226Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_statusbar.png",
+      "sha256": "280b435776fdbbb3d28927b829900a35329084d4a465548f31af224544123bf9"
+    },
+    "requirements": {
+      "text": "This is a code editor status bar crop (3120x60 pixels, from y=2020-2080 of the screen). Read ALL text visible in this status bar exactly, left to right. Especially any \"Ln X, Col Y\" cursor position indicator, encoding, language mode, or other indicators. Transcribe the exact text strings and their approximate x positions.",
+      "sha256": "edeba7f5e90cb013a6611bacb181061519760e0854793d02cd385eb72b22edbe"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 60
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "untitled",
+        "visual_evidence": "Text 'untitled' visible on the far left side of the status bar.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Displays the file name or status label."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "3:1",
+        "visual_evidence": "Text '3:1' visible on the right side, indicating line and column position.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays cursor position information."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "LF",
+        "visual_evidence": "Text 'LF' visible, indicating line ending format.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays file encoding/line ending status."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "UTF-8",
+        "visual_evidence": "Text 'UTF-8' visible, indicating character encoding.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays file encoding information."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Spaces: 4",
+        "visual_evidence": "Text 'Spaces: 4' visible, indicating indentation settings.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays indentation configuration."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Plain Text",
+        "visual_evidence": "Text 'Plain Text' visible, indicating the language mode.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays the current programming language or file type."
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "Lock Icon",
+        "visual_evidence": "A padlock icon visible next to the language mode.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "Visual representation of a lock state, likely read-only or file status."
+          }
+        ]
+      },
+      {
+        "id": "component-8",
+        "name": "Settings Icon",
+        "visual_evidence": "A gear/cog icon visible on the far right.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "Standard icon for settings or configuration."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI is a status bar typical of code editors (like VS Code), displaying file metadata and editor settings.",
+      "The layout uses a flex-like arrangement with content aligned to the left and right edges."
+    ],
+    "uncertainties": []
+  }
+}

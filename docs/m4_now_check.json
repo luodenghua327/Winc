@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "6681dff5-284e-4688-aa77-ebe4a1030f8c",
+    "createdAt": "2026-12-04T11:05:26.708Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m4_now.jpeg",
+      "sha256": "33f687afcbba2af38abba3b0c77635e47ada0f1d990c306d1acaafeb69f62e24"
+    },
+    "requirements": {
+      "text": "这是一个 HarmonyOS PC（MateBook）多窗口桌面截图。请仔细找：1) 是否有一个标题为 'label' 的应用窗口；2) 该窗口内顶部是否有红色文字横幅（内容类似 M4B-VERIFY-20261204）；3) 窗口内是否有右侧测试面板：含 'Winc P0 Spike' 标题、若干中文统计文本（C ABI 版本/渲染线程/帧计数/触摸事件/鼠标事件）和三个按钮（开始渲染/暂停渲染/重置统计）；4) 渐变渲染区域是否只占左侧（而非全窗口）。请逐项明确回答有/没有，并描述窗口实际布局。",
+      "sha256": "e5b0bb298da553681c4064ab376a4855a13e3b34c35c190da772871794843f4e"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "桌面应用图标",
+        "visual_evidence": "屏幕左侧垂直排列的图标，包括'回收站'、'ToDesk'、'WPS Office'、'QQ'、'微信'以及名为'label'的蓝色图标。",
+        "component_candidates": [
+          {
+            "name": "Grid",
+            "confidence": 0.9,
+            "reason": "桌面图标通常以网格布局排列，Grid组件适合实现此类布局。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "应用窗口 (Space - CodeArts Agent)",
+        "visual_evidence": "屏幕中央占据主要区域的大型深色窗口，标题栏显示'Space - CodeArts Agent'，包含左侧导航栏、中间内容区和右侧设置面板。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.95,
+            "reason": "这是操作系统层面的窗口容器，ArkUI中对应Window组件或作为应用根容器。"
+          },
+          {
+            "name": "Row/Column",
+            "confidence": 0.9,
+            "reason": "窗口内部明显分为左、中、右三栏布局，适合使用Row或Column进行线性排列。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "弹窗 (Token 消耗提醒)",
+        "visual_evidence": "窗口中央悬浮的黑色矩形框，包含警告图标、标题'Token 消耗提醒'、说明文字以及底部的'确定'按钮。",
+        "component_candidates": [
+          {
+            "name": "AlertDialog",
+            "confidence": 0.95,
+            "reason": "典型的模态对话框样式，用于提示用户确认操作，符合AlertDialog的特征。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "侧边栏导航",
+        "visual_evidence": "主窗口左侧的深色区域，包含'新建会话'、'定时任务'、'IM助理'等列表项。",
+        "component_candidates": [
+          {
+            "name": "Navigation",
+            "confidence": 0.85,
+            "reason": "用于应用内页面跳转和层级管理的常见组件。"
+          },
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "导航项垂直排列，适合使用List组件展示。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "设置面板",
+        "visual_evidence": "主窗口右侧区域，标题为'经验沉淀'，包含多个开关（Toggle）和文本说明，如'启用经验沉淀'、'启用经验使用'等。",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "设置项通常以列表形式展示，每项包含标题、描述和开关控件。"
+          },
+          {
+            "name": "Toggle",
+            "confidence": 0.95,
+            "reason": "右侧可见多个紫色的开关控件，用于开启或关闭功能。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "底部任务栏",
+        "visual_evidence": "屏幕最底部的长条区域，包含搜索框、多个应用图标（如App Gallery、设置等）以及右侧的系统托盘（时间、音量、网络等）。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "任务栏内容水平排列，适合使用Row布局。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "任务栏中的应用图标通常使用Image组件加载。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个HarmonyOS PC桌面环境截图，展示了多窗口操作场景。",
+      "主要焦点是一个名为'Space - CodeArts Agent'的深色模式应用窗口。",
+      "界面中包含一个显著的模态弹窗，提示'Token 消耗提醒'。",
+      "右侧有一个独立的设置面板，包含多个配置选项和开关。"
+    ],
+    "uncertainties": []
+  }
+}

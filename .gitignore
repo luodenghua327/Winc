@@ -1,0 +1,21 @@
+/node_modules
+/oh_modules
+/local.properties
+/.idea
+**/build
+/.hvigor
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+/.appanalyzer
+
+# 备份新增排除：构建缓存 / 临时文件 / zip 备份 / 误建空文件
+/.cache
+/.tmp_ui
+/*.zip
+/null
+
+# Rust 编译产物（内嵌 winc / winit / winc-ohos 的 target 目录，合计约 8.5GB）
+**/target/

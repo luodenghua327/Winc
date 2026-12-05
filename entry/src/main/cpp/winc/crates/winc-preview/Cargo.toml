@@ -1,0 +1,29 @@
+[package]
+name = "winc-preview"
+description = "预览的解析和光栅化：图片解码（PNG、JPEG、GIF、WebP、BMP、ICO）、SVG、Markdown。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+memchr = "2"
+png = "0.18"
+zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
+gif = { version = "0.14", default-features = false, features = ["std"] }
+image-webp = "0.2"
+roxmltree = "0.20"
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+zeno = "0.3"
+encoding_rs = "0.8"
+chardetng = "0.1"
+winc-backend = { path = "../winc-backend" }
+winc-i18n = { path = "../winc-i18n" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFDictionary", "CFNumber", "CFString", "CFCGTypes", "CFURL"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = ["std", "Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams"] }

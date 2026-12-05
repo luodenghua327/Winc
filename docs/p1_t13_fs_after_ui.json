@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "19db3cab-5a4e-4f89-8c63-8780f92080a3",
+    "createdAt": "2026-12-04T21:42:05.310Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fs_after_small.png",
+      "sha256": "5ef2ba1c11617f95df1d51270f58e155af3a0b4ff5d3e270686ab1c37da5440f"
+    },
+    "requirements": {
+      "text": "Describe the overall window layout: is this a code editor app in windowed or fullscreen mode? Is there a system title bar with minimize/maximize/close buttons at top? What text is visible in the status bar at the bottom (line numbers, encoding)? What is in the editor area?",
+      "sha256": "5e45a075a1902f8bb2ed458bbc9f243c8a6b335b26f44190fd8fdeb7416fe37f"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 900,
+      "height": 600
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Window Title Bar",
+        "visual_evidence": "Top bar of the active window displaying 'untitled', a '+' icon, and window control buttons (minimize, maximize, close) on the right.",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.95,
+            "reason": "Standard window header component containing title and window controls."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Code Editor Area",
+        "visual_evidence": "Large dark central area displaying lines of text (numbers '11') with line numbers on the left margin.",
+        "component_candidates": [
+          {
+            "name": "TextArea",
+            "confidence": 0.9,
+            "reason": "Primary component for multi-line text input and display."
+          },
+          {
+            "name": "CodeEditor",
+            "confidence": 0.85,
+            "reason": "Specialized component for code editing, often wrapping TextArea with syntax highlighting features."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Line Numbers",
+        "visual_evidence": "Vertical column on the left side of the editor area showing sequential numbers (30-62).",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.8,
+            "reason": "Likely a vertical layout container rendering text items for line indices."
+          },
+          {
+            "name": "List",
+            "confidence": 0.7,
+            "reason": "Could be a list component synchronized with the editor scroll."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Status Bar",
+        "visual_evidence": "Bottom strip of the window showing text 'untitled', 'Bookmark removed', 'A2:1', 'LF', 'UTF-8', 'Spaces: 4', 'Plain Text'.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "Horizontal layout container used to align status information segments."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Used to display the specific status strings and metrics."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Desktop Icons",
+        "visual_evidence": "Grid of application icons on the desktop background (e.g., '回收站', 'QQ', 'WPS Office').",
+        "component_candidates": [
+          {
+            "name": "Grid",
+            "confidence": 0.9,
+            "reason": "Standard layout for arranging desktop icons in rows and columns."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "Represents the icon graphics themselves."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Dock / Taskbar",
+        "visual_evidence": "Horizontal bar at the bottom of the screen containing various application icons and system tray indicators.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "Horizontal container for the dock items."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "Visual representation of the application icons."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The application is running in a windowed mode on a desktop environment.",
+      "The interface follows a standard IDE/Text Editor layout with a title bar, main content area, and status bar.",
+      "The theme appears to be dark mode."
+    ],
+    "uncertainties": [
+      "The specific implementation of the code editor (whether it is a native ArkUI component or a web view/third-party library) cannot be determined solely from the screenshot."
+    ]
+  }
+}

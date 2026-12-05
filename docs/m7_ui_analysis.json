@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "22ffa797-4bab-47fb-b020-5b5df8a070a8",
+    "createdAt": "2026-12-04T13:08:12.220Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m7_first_frame.jpeg",
+      "sha256": "21889b940043cd9644d84ec6c697dfffa33a043988058627d3eeac3bd90c6cda"
+    },
+    "requirements": {
+      "text": "这是 HarmonyOS 应用在 MateBook 上的截屏。请重点判断左侧深色代码编辑器区域：1) 标题栏是否显示 M7 徽标和\"Winc P0 · winc-syntax DFA 语法高亮 · 鸿蒙真机\"标题；2) 代码区是否显示多行 Rust 代码（如 use std::collections::HashMap、pub struct FrameStats、impl FrameStats、fn main 等），并带行号；3) 代码是否有多种颜色的语法着色（紫/黄/绿/蓝/灰/橙等不同颜色混布）；4) 底部状态栏显示什么文字（是否含 sample.rs · Rust · UTF-8 · LF · 鸿蒙 PC 和 winc-syntax: N langs）；5) 能认出的代码文字请尽量列出。",
+      "sha256": "295b9c57dd8fa4cd0d587d1ad97989ce75d4c52dd4cc58e930c794c73f913541"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "应用标题栏",
+        "visual_evidence": "窗口顶部显示 'label' 标题，左侧有蓝色图标，右侧有最小化、最大化、关闭按钮。",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.95,
+            "reason": "标准的窗口标题栏布局，包含标题文本和窗口控制按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "代码编辑器区域",
+        "visual_evidence": "左侧深色背景区域，显示带有行号的 Rust 代码（如 'use std::collections::HashMap', 'pub struct FrameStats'），代码具有多种颜色的语法高亮。",
+        "component_candidates": [
+          {
+            "name": "RichEditor",
+            "confidence": 0.85,
+            "reason": "用于显示和编辑富文本内容，支持语法高亮和行号显示。"
+          },
+          {
+            "name": "TextArea",
+            "confidence": 0.7,
+            "reason": "用于显示多行文本，但语法高亮需要额外处理。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "状态信息面板",
+        "visual_evidence": "右侧白色区域，显示 'Winc P0 Spike', 'C ABI 版本: 3', '渲染线程: 运行中', '帧计数: 205' 等文本信息。",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "垂直排列的文本信息，适合使用 Column 布局。"
+          },
+          {
+            "name": "List",
+            "confidence": 0.6,
+            "reason": "如果信息项较多且可滚动，可能使用 List。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "操作按钮组",
+        "visual_evidence": "右侧面板中的蓝色和绿色按钮，如 '开始渲染', '暂停渲染', '重置统计', '选择文件夹', 'FS 实测'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的按钮组件，用于触发操作。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "底部状态栏",
+        "visual_evidence": "窗口底部显示 'sample.rs · Rust · UTF-8 · LF · 鸿蒙 PC' 和 'winc-syntax: 76 langs'。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "水平排列的状态信息，适合使用 Row 布局。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.8,
+            "reason": "显示文本信息的组件。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个 HarmonyOS 应用界面，包含代码编辑器和状态监控面板。",
+      "界面布局清晰，左侧为代码编辑区，右侧为状态显示和操作按钮区。",
+      "代码编辑器支持语法高亮，显示 Rust 代码。",
+      "状态面板实时显示渲染线程状态、帧计数等信息。"
+    ],
+    "uncertainties": [
+      "代码编辑器具体使用的组件可能是自定义的 RichEditor 或第三方组件，无法确定具体实现。",
+      "状态信息面板的具体布局组件（Column 或 List）需要根据实际交互行为进一步确认。"
+    ]
+  }
+}

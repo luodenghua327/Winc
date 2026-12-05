@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "72d22cbd-354e-4ff8-869e-12f1c29c790a",
+    "createdAt": "2026-12-04T20:53:08.021Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_esc_panel.png",
+      "sha256": "e6bff08266e9b453de6aeb264abd3cb3b44cbfc458c951286cab8389f2dc14ee"
+    },
+    "requirements": {
+      "text": "Identify this UI panel precisely. Is it a code editor start/welcome page, a settings dialog, a file picker, or something else? List all visible text items and buttons with their approximate positions. The crop is x=600-2600, y=400-1700 of a 3120x2080 screen. Three text columns were detected at screen-x 830-1038, 1220-1880, 2048-2276.",
+      "sha256": "abe508550542948efb0279a547d9dbaa5a65b30d3a6db108e24bc07fb5536734"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 2000,
+      "height": 1300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Settings Window",
+        "visual_evidence": "The entire modal window containing the sidebar and main content area, with a title bar 'Settings > About' and a close button.",
+        "component_candidates": [
+          {
+            "name": "NavigationSplitView",
+            "confidence": 0.95,
+            "reason": "The layout consists of a sidebar for navigation and a detail view for content, which is the primary function of NavigationSplitView in ArkUI."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Search Settings",
+        "visual_evidence": "Input field at the top left with a magnifying glass icon and placeholder text 'Search Settings'.",
+        "component_candidates": [
+          {
+            "name": "Search",
+            "confidence": 0.9,
+            "reason": "Visually matches the standard search input component with an icon and placeholder."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Sidebar Navigation List",
+        "visual_evidence": "Vertical list of items on the left including 'General', 'Appearance', 'Editor', 'Files', 'Markdown', 'Formatting', 'AI', 'Modules', 'Shortcuts', and 'About'.",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "A scrollable vertical container for navigation items."
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Each row (e.g., 'General', 'About') acts as a selectable list item."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "App Logo and Version Info",
+        "visual_evidence": "Centered area displaying the 'Winc' icon, app name, and version number 'Version 0.2.441 (arm64)'.",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.85,
+            "reason": "Used to stack the image, text, and version info vertically with alignment."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Displays the application icon."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays the app name and version string."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Software Update Card",
+        "visual_evidence": "Section under 'Updates' header containing 'Software Update' title and 'In-app updates aren't available...' description.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.8,
+            "reason": "Often used for settings rows with a title and subtitle, even if not strictly a list in this context, it mimics the visual style."
+          },
+          {
+            "name": "Column",
+            "confidence": 0.8,
+            "reason": "Layout container for the title and description text."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Links List",
+        "visual_evidence": "Section under 'Links' header containing rows for 'Release Notes', 'Website', 'GitHub', 'Telegram', and 'Sponsor', some with arrows or URLs.",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "Container for the list of link items."
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Each row (e.g., 'Website', 'GitHub') is a distinct clickable item."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Displays the link labels and destination URLs."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "Displays the external link arrow icons."
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "Close Button",
+        "visual_evidence": "'X' icon in the top right corner of the window.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "Standard close action trigger."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI follows a dark theme design pattern typical of modern desktop applications.",
+      "The layout is a classic Master-Detail or Sidebar-Detail pattern.",
+      "Typography uses different weights and opacities to establish hierarchy (e.g., section headers vs. content text)."
+    ],
+    "uncertainties": []
+  }
+}

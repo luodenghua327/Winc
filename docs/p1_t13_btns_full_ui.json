@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "4844ecf9-fb94-4768-b8b6-d4ec7a92e920",
+    "createdAt": "2026-12-04T22:12:24.320Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_btns_full.png",
+      "sha256": "bdfb41f1188d7239edd89566e2a3faa00ea8956a8e0196e05cee038734c2c1b3"
+    },
+    "requirements": {
+      "text": "Identify each icon in this window control strip. For each icon, describe its shape (dash, square corners, X, arrows) and estimate its CENTER pixel coordinates within this 260x60 crop (x from 0-260, y from 0-60). Icons may be faint light-gray on light background.",
+      "sha256": "e418190883126e35120154732fcf8c64dfb510570c617f495c6f34279cf604ab"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 260,
+      "height": 60
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "全屏/最大化图标",
+        "visual_evidence": "左侧由四个直角组成的方形轮廓图标",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "通常使用自定义 SVG 或位图资源来渲染此类特定形状的控制图标。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "最小化图标",
+        "visual_evidence": "中间的一条水平短横线",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "窗口控制条中的图标通常作为图片资源加载。"
+          },
+          {
+            "name": "Divider",
+            "confidence": 0.4,
+            "reason": "视觉上是一条线，但在窗口控制场景中，它更可能是一个可点击的图标而非分割线组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "关闭图标",
+        "visual_evidence": "右侧的 'X' 形状符号",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "标准的关闭按钮通常使用 'X' 图片资源表示。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个典型的桌面应用窗口标题栏右侧的控制区域，包含全屏、最小化和关闭功能。",
+      "图标采用浅灰色线条风格，背景为浅色。"
+    ],
+    "uncertainties": []
+  }
+}

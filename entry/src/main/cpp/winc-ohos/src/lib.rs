@@ -1,0 +1,393 @@
+//! libwinc_ohos.so — Winc 鸿蒙移植 P1 的 Rust 侧 C ABI 胶水层。
+//!
+//! 纯 C ABI，不依赖 NAPI；由 C++ 桥接层（libentry.so）以 DT_NEEDED 方式加载。
+//! 接口契约见 cpp/render_bridge.h（v7），两侧必须同步修改。
+//!
+//! ## 职责
+//!
+//! - 专用线程执行 [`winc_app::run`]（真实编辑器，替换 P0 Spike 演示面板）；
+//! - surface/生命周期/键鼠/触摸事件经 C ABI 转交 winit OHOS 后端的注入 API
+//!   （`winit::platform::ohos`）——注入目标是全局静态队列，事件循环启动前注入
+//!   即缓冲，天然满足「surface 先于 run 启动」的时序（plan.md D5）；
+//! - 呈现回调（C++ `winc_ohos_present_frame`）经 [`cpui_render::set_present_hook`]
+//!   注册进 cpui-render fork：draw() 产出的快照（0xAARRGGBB，内存字节序
+//!   [R,G,B,A]）整帧交给 C++ 侧的 OHNativeWindow 缓冲管理（RequestBuffer →
+//!   转换 → FlushBuffer），返回非 0 表示无空闲缓冲，按未画成帧处理重试；
+//! - 文件面板通道（US2）：请求槽在 [`winc_app::ohos`]（ArkTS 轮询取请求 →
+//!   DocumentViewPicker → 结果回投 UserEvent::Picked/PickFailed）；最近授权
+//!   工作区兜底槽（T016）；
+//! - IME 光标区/允许状态查询供 IME 桥（T024）轮询；反向注入通道
+//!   ime_commit/ime_delete_left 把框架通道 insertText/deleteLeft 喂回
+//!   winit（Ime::Commit / 合成 BACKSPACE）。
+//!
+//! ## 启动时序（C++ 侧，napi_init.cpp）
+//!
+//! 1. `winc_ohos_set_env("HOME", filesDir)` —— 配置/状态/最近列表落应用沙箱；
+//! 2. `winc_ohos_set_present_fn(winc_ohos_present_frame)`；
+//! 3. `winc_ohos_set_startup_folder(recent)`（可选，T016：dataPreferences 读出的
+//!    最近授权工作区，无原生现场时兜底打开）；
+//! 4. `winc_ohos_attach_window(nativeWindow, w, h, scale)`（surface 回调里同样调用）；
+//! 5. `winc_ohos_start_app()` —— 派生 winc-app 线程，EventLoop 在其上运行。
+//!
+//! ## panic 安全
+//!
+//! extern "C" 边界内不 panic：注入函数只做入队/原子写（锁中毒走 into_inner）；
+//! [`winc_app::run`] 在自有线程运行，panic 只终止该线程，C++ 侧经
+//! [`winc_ohos_app_running`] 探测。注意 `run` 内部错误路径调用 `process::exit`
+//! 会终止整个应用进程（含 ArkTS 壳）——P1 接受（启动失败本就无法继续）。
+
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::{Mutex, PoisonError};
+use std::thread::JoinHandle;
+
+use winit::platform::ohos as winit_ohos;
+
+/// winc-app 线程句柄。`Mutex` 而非 `OnceLock`：`winc_ohos_start_app` 需要读
+/// `is_finished()` 判活，且要在持锁期间完成检查+写入（防止并发双重启动）。
+static APP_THREAD: Mutex<Option<JoinHandle<()>>> = const { Mutex::new(None) };
+
+/// C ABI 握手版本：桥接层启动时读取并校验，防止 .so 与桥接层不匹配。
+/// v5（P1）：胶水层整体重写——真实 winc-app 启动 + winit OHOS 注入面 +
+/// 呈现回调注册 + IME 查询；P0 Spike 探针（render_rgba/render_text/
+/// fs_probe/exec_probe/walk_scale_probe）移除（备份见 docs/.backup-p1/）。
+/// v6（US2/T015）：文件面板通道——take_pick_request/pick_result/pick_failed +
+/// 最近工作区兜底 set_startup_folder。
+/// v7（US5/T024）：IME 桥注入回向——ime_commit/ime_delete_left（框架通道
+/// insertText/deleteLeft → Ime::Commit / 合成 BACKSPACE）。
+#[no_mangle]
+pub extern "C" fn winc_ohos_version() -> u32 {
+    7
+}
+
+/// 设置环境变量（如 `HOME` = ArkTS `context.filesDir`）。须在
+/// [`winc_ohos_start_app`] 之前、其余线程最少时调用（setvar 的线程安全由
+/// 调用时序保证）。返回 0 成功，非 0 参数为空。
+#[no_mangle]
+pub extern "C" fn winc_ohos_set_env(name: *const c_char, value: *const c_char) -> i32 {
+    if name.is_null() || value.is_null() {
+        return -1;
+    }
+    let name = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
+    let value = unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned();
+    std::env::set_var(&name, &value);
+    0
+}
+
+/// 启动 winc-app 线程（幂等）。返回 0 = 已在运行或本次成功启动；
+/// 1 = 线程已结束（run 返回/panic，不自动重启）；2 = 派生失败。
+#[no_mangle]
+pub extern "C" fn winc_ohos_start_app() -> i32 {
+    let mut slot = APP_THREAD.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(handle) = slot.as_ref() {
+        return if handle.is_finished() { 1 } else { 0 };
+    }
+    match std::thread::Builder::new()
+        .name("winc-app".to_owned())
+        .spawn(winc_app::run)
+    {
+        Ok(handle) => {
+            *slot = Some(handle);
+            0
+        }
+        Err(_) => 2,
+    }
+}
+
+/// winc-app 线程是否仍在运行（诊断/看门用）。
+#[no_mangle]
+pub extern "C" fn winc_ohos_app_running() -> u32 {
+    let slot = APP_THREAD.lock().unwrap_or_else(PoisonError::into_inner);
+    u32::from(slot.as_ref().is_some_and(|handle| !handle.is_finished()))
+}
+
+// ===================== 呈现（Rust→C++ 回调注册） =====================
+
+/// 注册整帧呈现回调（C++ `winc_ohos_present_frame`）。回调参数为
+/// cpui-render 快照像素（0xAARRGGBB，内存字节序 [R,G,B,A]，紧凑行距）、
+/// 宽、高（物理像素）；返回 0 = 已上屏，非 0 = 无空闲缓冲/表面失效，
+/// cpui-render 按「本帧未画成」返回，调用方重试。须在 start_app 之前注册，
+/// 首帧即走真上屏路径。
+#[no_mangle]
+pub extern "C" fn winc_ohos_set_present_fn(
+    present: extern "C" fn(pixels: *const u32, width: u32, height: u32) -> i32,
+) -> i32 {
+    cpui_render::set_present_hook(present);
+    0
+}
+
+// ===================== surface / 窗口生命周期 =====================
+
+/// 附着 `OHNativeWindow` 并注入初始尺寸/缩放/前台态。surface 回调
+/// （OnSurfaceCreated/OnSurfaceChanged）与启动时序第 3 步都调用本函数，
+/// 幂等。事件循环未启动时注入即缓冲。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_attach_window(
+    native_window: *mut c_void,
+    width: u32,
+    height: u32,
+    scale: f64,
+) -> i32 {
+    winit_ohos::attach_native_window(native_window);
+    winit_ohos::inject_resized(width, height);
+    if scale > 0.0 {
+        winit_ohos::inject_scale_factor(scale);
+    }
+    winit_ohos::inject_resumed();
+    // PC 形态：surface 附着即窗口可见且有焦点。API 12 的 surface show 回调只在
+    // hide→show 转换时触发（真机观测：启动不触发），不在此注入焦点的话 winc-app
+    // 永远认为窗口失焦——光标不绘制、不闪烁（blink 门控要求 window.focused）。
+    // 后台切换的失焦/复焦由 OnSurfaceHide/Show 回调对称维护。
+    winit_ohos::inject_focused(true);
+    0
+}
+
+/// surface 销毁：清空原生窗口句柄（window_handle 之后报 Unavailable，
+/// 避免交出悬垂指针）并注入后台态。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_detach_window() -> i32 {
+    winit_ohos::detach_native_window();
+    winit_ohos::inject_focused(false);
+    winit_ohos::inject_suspended();
+    0
+}
+
+/// surface 尺寸变化（物理像素）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_surface_changed(width: u32, height: u32) -> i32 {
+    winit_ohos::inject_resized(width, height);
+    0
+}
+
+/// 缩放系数变化（displayDensity）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_scale_changed(scale: f64) -> i32 {
+    if scale > 0.0 {
+        winit_ohos::inject_scale_factor(scale);
+    }
+    0
+}
+
+/// 键盘焦点变化（0 = 失焦，非 0 = 获焦）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_focused(focused: u32) -> i32 {
+    winit_ohos::inject_focused(focused != 0);
+    0
+}
+
+/// 窗口关闭请求（返回键/系统关闭）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_close_requested() -> i32 {
+    winit_ohos::inject_close_requested();
+    0
+}
+
+// ===================== 输入事件注入 =====================
+
+/// 键盘事件。`keycode` 为 `OH_NativeXComponent_KeyCode` 原值；
+/// `modifiers` 为 [`winit_ohos::MODIFIER_CTRL`]/SHIFT/ALT/SUPER 位掩码
+/// （C++ 侧自跟踪，GetKeyEventModifierKeyStates 位布局未公开文档化）；
+/// `capslock` 来自 `GetKeyEventCapsLockState`。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_key_event(
+    keycode: i32,
+    pressed: u32,
+    repeat: u32,
+    modifiers: u32,
+    capslock: u32,
+) -> i32 {
+    winit_ohos::inject_keyboard_event(
+        keycode,
+        pressed != 0,
+        repeat != 0,
+        modifiers,
+        capslock != 0,
+    );
+    0
+}
+
+/// 指针移动（物理像素，窗口相对坐标）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_cursor_moved(x: f64, y: f64, modifiers: u32) -> i32 {
+    winit_ohos::inject_cursor_moved(x, y, modifiers);
+    0
+}
+
+/// 鼠标按键按下/抬起。`button` 为 `OH_NativeXComponent_MouseEventButton`
+/// 位值（LEFT=0x01、RIGHT=0x02、MIDDLE=0x04、BACK=0x08、FORWARD=0x10），
+/// 这里映射到 winit 的 MouseButton 序（Left/Right/Middle/Back/Forward）。
+/// 返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_mouse_input(button: u32, pressed: u32, modifiers: u32) -> i32 {
+    let index = match button {
+        0x01 => 0, // Left
+        0x02 => 1, // Right
+        0x04 => 2, // Middle
+        0x08 => 3, // Back
+        0x10 => 4, // Forward
+        _ => return 0,
+    };
+    winit_ohos::inject_mouse_input(index, pressed != 0, modifiers);
+    0
+}
+
+/// 垂直滚轮（notches，正为向上）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_mouse_wheel(notches: f64, modifiers: u32) -> i32 {
+    winit_ohos::inject_mouse_wheel(notches, modifiers);
+    0
+}
+
+/// 触摸事件。`phase` 0..=3 = Started/Moved/Ended/Cancelled；`force` 为
+/// 归一化压力（>=0 有效，<0 视为无压力信息）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_touch(
+    phase: u32,
+    x: f64,
+    y: f64,
+    id: u64,
+    force: f32,
+) -> i32 {
+    if phase > 3 {
+        return 0;
+    }
+    winit_ohos::inject_touch(phase as u8, x, y, id, force);
+    0
+}
+
+// ===================== IME 查询（IME 桥消费，T024） =====================
+
+/// 编辑区当前是否允许 IME 输入（`Window::set_ime_allowed` 驱动）。
+#[no_mangle]
+pub extern "C" fn winc_ohos_ime_allowed() -> u32 {
+    u32::from(winit_ohos::is_ime_allowed())
+}
+
+/// 取走 `Window::set_ime_cursor_area` 上报的光标区（物理像素 x/y/w/h），
+/// 一次性消费。写入 `out_area[4]`；返回 1 = 有值，0 = 无（或参数为空）。
+#[no_mangle]
+pub extern "C" fn winc_ohos_take_ime_cursor_area(out_area: *mut f64) -> u32 {
+    if out_area.is_null() {
+        return 0;
+    }
+    match winit_ohos::take_ime_cursor_area() {
+        Some((x, y, w, h)) => {
+            unsafe {
+                *out_area = x;
+                *out_area.add(1) = y;
+                *out_area.add(2) = w;
+                *out_area.add(3) = h;
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
+// ===================== IME 注入（IME 桥回向，T024） =====================
+
+/// IME 桥注入（T024，框架通道）：`InputMethodController.on('insertText')` 提交的
+/// 文本（UTF-8 NUL 结尾）→ `Ime::Commit` 喂 winc-app 既有插入路径。
+/// 返回 1 = 已注入；0 = 参数为空或非 UTF-8。
+#[no_mangle]
+pub extern "C" fn winc_ohos_ime_commit(text: *const c_char) -> u32 {
+    if text.is_null() {
+        return 0;
+    }
+    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
+    match std::str::from_utf8(bytes) {
+        Ok(text) => {
+            winit_ohos::inject_ime_commit(text.to_string());
+            1
+        }
+        Err(_) => 0,
+    }
+}
+
+/// IME 桥注入（T024，框架通道）：`on('deleteLeft')` 的退格长度（字符数）——
+/// 每字符合成一对 BACKSPACE（2055）按下/抬起，走 winc-app 既有退格键路径。
+#[no_mangle]
+pub extern "C" fn winc_ohos_ime_delete_left(count: u32) -> u32 {
+    winit_ohos::inject_ime_delete_left(count);
+    0
+}
+
+/// IME 桥注入（T027，框架通道）：`on('sendFunctionKey')` 的回车——框架在有输入
+/// 连接时吞掉硬件回车并以功能键回调转投；此处合成一对 ENTER（2054）按下/抬起，
+/// 走 winc-app 既有回车键路径（palette 执行 / 搜索对话框运行 / 编辑器换行）。
+#[no_mangle]
+pub extern "C" fn winc_ohos_ime_enter() -> u32 {
+    winit_ohos::inject_ime_enter();
+    0
+}
+
+// ===================== 文件面板通道（US2，T015） =====================
+
+/// 轮询待处理的系统面板请求（ArkTS，建议 ~300ms）。请求槽在
+/// [`winc_app::ohos`]（App::pick 的 ohos 分支入槽）。
+/// `out_panel`：0=选文件、1=选目录、2=保存；`out_name`：保存面板的建议文件名
+/// （UTF-8 NUL 结尾，可为空串）。出参无效时不读请求（请求保留在槽内）。
+/// 同一请求只上报一次；请求不消费（选择结果回投仍需要槽内的 pick 与代理）。
+/// 返回 1 = 有请求（出参已填好），0 = 无待处理请求/参数为空。
+#[no_mangle]
+pub extern "C" fn winc_ohos_take_pick_request(
+    out_panel: *mut u32,
+    out_name: *mut c_char,
+    out_name_len: usize,
+) -> u32 {
+    if out_panel.is_null() || out_name.is_null() || out_name_len == 0 {
+        return 0;
+    }
+    let Some((panel, name)) = winc_app::ohos::poll_pick_request() else {
+        return 0;
+    };
+    let bytes = name.as_bytes();
+    let fill = bytes.len().min(out_name_len - 1);
+    unsafe {
+        *out_panel = panel.code();
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_name.cast::<u8>(), fill);
+        *out_name.add(fill) = 0;
+    }
+    1
+}
+
+/// 回投选择结果（ArkTS Picker 完成后调用）。`path` 为选中的真实路径（UTF-8），
+/// NULL/空串表示用户取消。结果经发起窗口的代理回到 `UserEvent::Picked`。
+/// 重复回投/无对应请求时静默丢弃。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_pick_result(path: *const c_char) -> i32 {
+    let path = if path.is_null() {
+        None
+    } else {
+        let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+        (!raw.is_empty()).then(|| std::path::PathBuf::from(raw))
+    };
+    winc_app::ohos::pick_result(path);
+    0
+}
+
+/// 回投失败与原因（ArkTS Picker 异常/无法弹出的降级路径）。回到
+/// `UserEvent::PickFailed`。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_pick_failed(message: *const c_char) -> i32 {
+    let message = if message.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
+    };
+    winc_app::ohos::pick_failed(message);
+    0
+}
+
+/// 设置最近授权工作区（T016：ArkTS dataPreferences 读出的路径，
+/// `winc_ohos_start_app` 之前调用；winc-app 的 run() 在无原生现场时兜底打开）。
+/// NULL/空串表示无（不清空已设值——本函数只在启动前调用一次）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_set_startup_folder(path: *const c_char) -> i32 {
+    if !path.is_null() {
+        let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
+        if !raw.is_empty() {
+            winc_app::ohos::put_startup_folder(std::path::PathBuf::from(raw));
+        }
+    }
+    0
+}

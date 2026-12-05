@@ -1,0 +1,29 @@
+[package]
+name = "winc-editor"
+description = "无界面编辑器：文档、标签、工作区文件树、编辑命令、读写文件。不依赖任何 GUI。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-backend = { path = "../winc-backend" }
+winc-core = { path = "../winc-core" }
+winc-lsp = { path = "../winc-lsp" }
+winc-search = { path = "../winc-search" }
+winc-syntax = { path = "../winc-syntax" }
+winc-config = { path = "../winc-config" }
+winc-preview = { path = "../winc-preview" }
+winc-i18n = { path = "../winc-i18n" }
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+memchr = "2"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+fancy-regex = { version = "0.19.2", default-features = false, features = ["std", "perf", "variable-lookbehinds"] }
+ignore = "0.4"
+notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+encoding_rs = "0.8"
+chardetng = "0.1"
+png = "0.18"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "6912ef63-ddfb-4e87-9d28-48d7e578cbd7",
+    "createdAt": "2026-12-04T19:48:47.400Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fix.jpeg",
+      "sha256": "437054f16c969bd59dda4be8d2e915f8832e3fb829b1566d2abe572643e41c26"
+    },
+    "requirements": {
+      "text": "这是 HarmonyOS PC（MateBook，3120x2080）上运行 Winc 代码编辑器（Rust 自绘 UI）的截图。请判断：1) 屏幕上是否为真实的 Winc 编辑器界面（应有自绘标题栏、侧边栏/开始页、编辑区、状态栏），而非渐变背景/空白/测试面板；2) 列出可见的 UI 元素和文字内容（如菜单项、标签页、按钮、欢迎语等）；3) 是否存在明显渲染异常（花屏、黑块、文字乱码）。",
+      "sha256": "051155dd30bdada6d121e8adf32d9c5fedf7ffcdcb7891d7089993fae22537f1"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Winc 设置窗口",
+        "visual_evidence": "屏幕中央显示的深色背景窗口，标题为 'Winc'，包含 'Appearance', 'Theme', 'Git' 等设置项。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.95,
+            "reason": "作为应用程序的主容器，承载所有设置内容。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "用于垂直排列标题、副标题和设置列表项。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "标题文本 'Winc'",
+        "visual_evidence": "窗口顶部中央的大号白色文字 'Winc'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.98,
+            "reason": "用于显示静态文本标题。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "外观设置组 (Appearance)",
+        "visual_evidence": "包含 'Appearance' 标签以及右侧的 'Auto', 'Light', 'Dark' 三个选项按钮。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "用于水平排列标签和选项控件。"
+          },
+          {
+            "name": "RadioGroup",
+            "confidence": 0.85,
+            "reason": "用于在 'Auto', 'Light', 'Dark' 之间进行单选。"
+          },
+          {
+            "name": "SegmentedButton",
+            "confidence": 0.8,
+            "reason": "视觉上呈现为分段按钮样式，适合此类互斥选项。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "主题选择 (Theme)",
+        "visual_evidence": "显示 'Theme' 标签及右侧的 'Winc Ni... Flight' 下拉选择框。",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "用于从预设列表中选择主题。"
+          },
+          {
+            "name": "Picker",
+            "confidence": 0.8,
+            "reason": "用于选择特定配置项。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "功能开关列表 (Git, Terminal, etc.)",
+        "visual_evidence": "包含 'Git', 'Terminal', 'SSH Remote', 'Language Servers' 的列表，每项右侧有一个圆角矩形开关控件。",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "用于展示可滚动的设置项列表。"
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "列表中的每一行设置项。"
+          },
+          {
+            "name": "Toggle",
+            "confidence": 0.95,
+            "reason": "右侧的开关控件，用于开启或关闭特定功能。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "继续按钮 (Continue)",
+        "visual_evidence": "窗口底部中央的蓝色矩形按钮，文字为 'Continue'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.98,
+            "reason": "标准的操作按钮，用于提交设置并进入下一步。"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "桌面图标 (Desktop Icons)",
+        "visual_evidence": "背景中可见的 '回收站', '果办OfficeAce', 'QQ', '微信' 等应用图标。",
+        "component_candidates": [
+          {
+            "name": "Grid",
+            "confidence": 0.85,
+            "reason": "桌面图标通常以网格布局排列。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "显示应用图标图片。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "显示图标下方的应用名称。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面显示为 Winc 编辑器的初始化或设置向导页面。",
+      "UI 风格为深色模式 (Dark Mode)。",
+      "窗口具有标准的标题栏和关闭/最小化按钮。"
+    ],
+    "uncertainties": []
+  }
+}

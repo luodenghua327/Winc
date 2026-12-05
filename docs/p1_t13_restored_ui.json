@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "fad8a547-97ec-413a-acc4-a6deac14b8e0",
+    "createdAt": "2026-12-04T22:32:19.367Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_restored.jpeg",
+      "sha256": "bd6cddc49f8cd8bc6faa9ea92c85d12622928ce4e28bbda0b0da82846a6bcd03"
+    },
+    "requirements": {
+      "text": "判断当前应用窗口是最大化（几乎全屏）还是窗口化（四周可见桌面）。描述窗口边缘位置和应用栏状态。",
+      "sha256": "aa1d59f540747b2a42761c64696a0c077b2a8496f9e0d889c67f9c85b9cc4fe2"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "设置侧边栏",
+        "visual_evidence": "左侧包含‘网络’、‘系统’、‘存储’等选项的垂直列表，当前选中‘系统’项。",
+        "component_candidates": [
+          {
+            "name": "Navigation",
+            "confidence": 0.9,
+            "reason": "ArkUI 中用于构建应用主导航结构的标准组件，支持侧边栏模式。"
+          },
+          {
+            "name": "List",
+            "confidence": 0.8,
+            "reason": "用于展示垂直排列的菜单项列表。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "无线调试开关",
+        "visual_evidence": "右侧内容区域顶部显示‘无线调试’文本，右侧有一个蓝色的开启状态开关。",
+        "component_candidates": [
+          {
+            "name": "Toggle",
+            "confidence": 0.95,
+            "reason": "用于控制布尔状态（开启/关闭）的开关组件。"
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.8,
+            "reason": "包含文本和开关控件的列表项容器。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "设备信息列表",
+        "visual_evidence": "显示‘设备名称’、‘IP 地址和端口 (WLAN)’等键值对信息的区域。",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "用于展示多行数据列表，每行包含标签和对应的值。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.7,
+            "reason": "用于垂直排列多个文本行或自定义行组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "桌面图标",
+        "visual_evidence": "背景中排列的多个应用程序图标，如‘回收站’、‘QQ’、‘WPS Office’等。",
+        "component_candidates": [
+          {
+            "name": "Grid",
+            "confidence": 0.9,
+            "reason": "用于以网格布局展示多个图标项。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "用于显示应用图标的图像组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "底部任务栏",
+        "visual_evidence": "屏幕底部包含开始按钮、搜索框、应用图标和系统托盘的区域。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "用于水平排列任务栏中的各个元素。"
+          },
+          {
+            "name": "Tabs",
+            "confidence": 0.6,
+            "reason": "如果任务栏支持应用切换，可能涉及 Tabs 或自定义导航栏。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "当前应用窗口为窗口化模式，四周可见桌面背景和图标。",
+      "窗口标题栏显示‘无线调试’，包含最小化、最大化和关闭按钮。",
+      "左侧为设置导航栏，右侧为具体设置内容区域。"
+    ],
+    "uncertainties": []
+  }
+}

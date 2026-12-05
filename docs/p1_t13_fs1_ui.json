@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "cb6a1e72-4ed2-45ad-84a2-c02309c3cb7e",
+    "createdAt": "2026-12-04T19:59:32.231Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fs1.jpeg",
+      "sha256": "e15f43627ad5468096b6788c525c9d55ac456c6ea48786e6177a75b1b33079c3"
+    },
+    "requirements": {
+      "text": "这是 Winc 编辑器在鸿蒙 PC 上最大化（全屏）后的截图（3120x2080）。请判断：1) 窗口是否铺满全屏；2) 屏幕顶部是否还有窗口标题栏（最小化/最大化/关闭按钮）？若有，按钮在什么位置；3) Winc 界面内容是否完整显示（Winc 标题、Settings/New File/Open File/Open Folder 列表）；4) 有无黑屏/花屏/渲染异常。",
+      "sha256": "86aee9c262493e397bb37726681bd2ca71664e3e18a3666aaff383c529e100f8"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Window Title Bar",
+        "visual_evidence": "Topmost bar containing app icon, 'label' text, and window control buttons (minimize, maximize, close).",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.95,
+            "reason": "Standard window title bar with controls, matches TitleBar component in ArkUI."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Toolbar",
+        "visual_evidence": "Horizontal bar below title bar with icons (e.g., plus, folder) on left and window controls on right.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "Horizontal layout container for toolbar items."
+          },
+          {
+            "name": "Button",
+            "confidence": 0.85,
+            "reason": "Icons likely represent clickable buttons for actions."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Main Content Area",
+        "visual_evidence": "Large dark background area containing centered text and list of options.",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "Vertical layout for centering content."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Displays 'Winc', version, and menu items."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Menu List",
+        "visual_evidence": "Vertical list of items: 'Settings', 'New File', 'Open File', 'Open Folder' with icons and shortcuts.",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.85,
+            "reason": "Scrollable or static list of selectable items."
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Each row (e.g., 'Settings') is a list item."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.85,
+            "reason": "Each item contains icon, text, and shortcut in horizontal arrangement."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Shortcut Badges",
+        "visual_evidence": "Gray rounded rectangles displaying keyboard shortcuts like 'Ctrl+Alt+S'.",
+        "component_candidates": [
+          {
+            "name": "Badge",
+            "confidence": 0.8,
+            "reason": "Visual indicator for shortcuts, matches Badge component style."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.75,
+            "reason": "Could be styled Text within a container."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Settings Icon (Bottom Right)",
+        "visual_evidence": "Small gear icon at bottom-right corner.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.85,
+            "reason": "Likely clickable settings button."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.7,
+            "reason": "Icon rendered as image."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "Window is maximized but not fullscreen — title bar and toolbar are visible.",
+      "No black screen or rendering artifacts detected.",
+      "All Winc interface elements (title, version, menu list) are fully visible and centered."
+    ],
+    "uncertainties": [
+      "Exact component types for toolbar icons and bottom-right settings icon cannot be confirmed without interaction; assumed Button based on common UI patterns."
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "6e406ea4-621a-4af0-b9d9-9602aa6ba9b0",
+    "createdAt": "2026-12-04T19:58:36.921Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_btn1_zoom.jpeg",
+      "sha256": "152fa77d49b5e2332d9ef7563442e692ffdbb3ec66a12b24d60beb81ec7e5a05"
+    },
+    "requirements": {
+      "text": "这是鸿蒙 PC 应用窗口标题栏左侧第一个按钮图标的 3 倍放大图。请判断这个图标是什么：A) 最小化（一条横线 —） B) 最大化（方框 □） C) 还原（双层方框） D) 关闭（叉 ✕） E) 其他（请描述形状）。只需回答字母和形状描述。",
+      "sha256": "4c16190b3befa6e932fbbadfeec033b5ad59ac690e91368bb0e1b875d022d667"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 180,
+      "height": 180
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "窗口还原/最大化图标",
+        "visual_evidence": "图像显示两个黑色的直角符号，呈对角线分布，左上角开口向右下，右下角开口向左上，这是典型的窗口还原（Restore）或最大化（Maximize）图标样式。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "该图标通常作为窗口控制按钮（如还原或最大化按钮）存在，在 ArkUI 中对应 Button 组件，用于触发窗口状态切换。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "如果该图标是作为静态资源或自定义绘制的矢量图嵌入界面，则对应 Image 组件。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "图像为低分辨率截图，显示的是窗口标题栏控制区域的一个图标，背景为浅灰色，图标为深色线条。"
+    ],
+    "uncertainties": [
+      "由于图像模糊且缺乏上下文，无法完全确定该图标是处于‘最大化’状态还是‘还原’状态，尽管形状高度暗示‘还原’操作。"
+    ]
+  }
+}

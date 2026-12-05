@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "38d0c5c5-43c6-4d2f-a407-317d48120da4",
+    "createdAt": "2026-12-04T22:09:45.047Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_titlebar_btns.png",
+      "sha256": "c0ec1fec5f3046c5e44e5a3a0a36091428231917e48080092c8a65b0b6fb35bb"
+    },
+    "requirements": {
+      "text": "This is a crop of a window title bar's right side. What buttons/symbols are visible (minimize, maximize, close, or others)? Give the approximate x position of each button within this 270px-wide crop (left/center/right third).",
+      "sha256": "930bcf97b2b80328104b22bd9225dca8c181f48bf909b21bdd509b7034e061d6"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 270,
+      "height": 70
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "全屏/展开按钮",
+        "visual_evidence": "左侧由四个直角组成的方形图标",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "作为窗口控制栏的一部分，该图标通常作为可点击的按钮触发全屏或展开操作。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "最小化按钮",
+        "visual_evidence": "中间的水平短横线图标",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "这是标准的窗口最小化符号，在 UI 中表现为一个功能按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "关闭按钮",
+        "visual_evidence": "右侧的 'X' 形图标",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "这是通用的关闭窗口符号，在 UI 中表现为一个功能按钮。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "截图显示了一个典型的窗口标题栏右侧控制区域，包含三个标准的窗口操作图标。",
+      "背景为浅灰色，图标为深灰色，符合现代操作系统的窗口装饰风格。"
+    ],
+    "uncertainties": []
+  }
+}

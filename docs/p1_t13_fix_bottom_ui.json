@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "841902a0-9d57-4d41-aa32-2fa544194439",
+    "createdAt": "2026-12-04T19:49:47.708Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fix_bottom.jpeg",
+      "sha256": "366701e27d8b5f0806f13b7a9696fe2e366e79cee1db2f909385506280a181b9"
+    },
+    "requirements": {
+      "text": "这是 3120x2080 截图的局部裁剪（原图 x∈[780,2340], y∈[1350,2050] 区域，裁剪图尺寸 1560x700）。图中应有蓝色 'Continue' 按钮。请给出 Continue 按钮在【本裁剪图】中的像素边界框 [left, top, right, bottom]，精确到 10px 内。若按钮不在图中请明确说明。",
+      "sha256": "b00bb6c5a5b4bd2837987617fb639d9a38db4a8b1b06f9f48b1a9ccf832e9bcd"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1560,
+      "height": 700
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Continue Button",
+        "visual_evidence": "A blue rectangular button with rounded corners containing the white text 'Continue', located in the upper right area of the dark panel.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "Matches the visual appearance of a standard interactive button with text label and background color."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.8,
+            "reason": "The button contains the text 'Continue'."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Language Servers Label",
+        "visual_evidence": "Text 'Language Servers' visible at the top left of the dark panel.",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "Standard text label for a section or setting."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Toggle Switch",
+        "visual_evidence": "A toggle switch control visible at the top right, next to the 'Language Servers' text.",
+        "component_candidates": [
+          {
+            "name": "Toggle",
+            "confidence": 0.9,
+            "reason": "Visual appearance matches a standard on/off toggle switch."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Dock Bar",
+        "visual_evidence": "A row of application icons at the bottom of the screen, typical of a macOS-style dock.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.85,
+            "reason": "Layout container for horizontally arranged icons."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "Each icon in the dock is an image representing an application."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface appears to be a settings or configuration panel overlaid on a desktop environment with a dock at the bottom.",
+      "The 'Continue' button is clearly visible and styled as a primary action button."
+    ],
+    "uncertainties": []
+  }
+}

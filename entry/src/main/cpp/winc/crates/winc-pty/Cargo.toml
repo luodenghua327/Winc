@@ -1,0 +1,31 @@
+[package]
+name = "winc-pty"
+description = "终端：VT 解析、屏幕网格、回滚缓冲、和主程序之间的协议。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+# P1 裁剪：不构建辅助进程可执行文件（[[bin]] 已去掉，src/main.rs 保留但不再参与构建）；
+# ohos 沙箱禁止 execve，终端侧只使用库内的协议与解析部分。
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+winc-emoji = { path = "../winc-emoji" }
+winc-version = { path = "../winc-version" }
+unicode-width = "0.2"
+vte = { version = "0.15", default-features = false, features = ["std"] }
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }

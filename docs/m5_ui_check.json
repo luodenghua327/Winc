@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "3ae8cd95-c352-422a-8d91-9e651863ead4",
+    "createdAt": "2026-12-04T11:27:56.098Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m5_ui.jpeg",
+      "sha256": "395540eb124286ca5757611c67eb6bc01d95daf75edc4d9efc54b3153260d8da"
+    },
+    "requirements": {
+      "text": "检查 'label' 应用窗口右侧面板：1) 是否新增了绿色「选择文件夹」按钮和「FS 实测 (读写/遍历/mmap/inotify)」按钮；2) 面板是否可滚动、上下两部分（渲染统计 + 文件授权实测 M5）布局是否正常；3) 读出所有可见按钮文本。",
+      "sha256": "4d80e2edacaa232e13b8619f6b00480d330449fc9660f1e4a176ddac25852dee"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "渲染统计面板",
+        "visual_evidence": "右侧面板顶部显示 'Winc P0 Spike' 标题，下方列出 'C ABI 版本: 1', '渲染线程: 运行中', '帧计数: 176' 等文本信息。",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "用于垂直排列标题和各项统计数据。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示具体的统计数值和标签。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "渲染控制按钮组",
+        "visual_evidence": "统计面板下方有三个按钮，分别为蓝色的 '开始渲染'、'暂停渲染' 和灰色的 '重置统计'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的按钮组件，用于触发渲染控制操作。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "用于垂直堆叠这三个按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "文件授权实测区域",
+        "visual_evidence": "面板下半部分包含标题 '文件授权实测 (M5)'，以及绿色的 '选择文件夹' 按钮和蓝色的 'FS 实测 (读写/遍历/mmap/inotify)' 按钮。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "用于执行文件选择和文件系统测试操作。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "用于显示区域标题 '文件授权实测 (M5)'。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "彩色网格画布",
+        "visual_evidence": "窗口左侧占据大部分区域，显示从蓝紫色到黄绿色的渐变网格背景。",
+        "component_candidates": [
+          {
+            "name": "Canvas",
+            "confidence": 0.85,
+            "reason": "适合绘制复杂的渐变背景和网格线。"
+          },
+          {
+            "name": "Grid",
+            "confidence": 0.7,
+            "reason": "如果网格是布局组件而非绘制内容，可能是 Grid。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "右侧滚动面板",
+        "visual_evidence": "右侧包含统计信息和按钮的区域，内容较多，通常此类侧边栏具备滚动功能。",
+        "component_candidates": [
+          {
+            "name": "Scroll",
+            "confidence": 0.8,
+            "reason": "当内容超出可视区域时，提供滚动查看功能。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面采用左右分栏布局，左侧为可视化渲染区域，右侧为控制与统计面板。",
+      "右侧面板内容分为上下两部分，上部为渲染状态统计，下部为文件授权实测功能。"
+    ],
+    "uncertainties": []
+  }
+}

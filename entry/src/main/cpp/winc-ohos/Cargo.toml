@@ -1,0 +1,19 @@
+[package]
+name = "winc_ohos"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# P1 胶水层（render_bridge.h v5）：真实 winc-app 启动 + winit OHOS 注入面 +
+# cpui-render 呈现回调注册。P0 Spike 的探针依赖（memmap2/winc-syntax/libc）已随
+# 探针移除（备份见 docs/.backup-p1/）。
+winc-app = { path = "../winc/crates/winc-app" }
+winit = { path = "../winit", default-features = false, features = ["rwh_06"] }
+cpui-render = { path = "../cpui-render" }
+
+[profile.release]
+# 保持调试符号便于真机 hilog/栈回溯排查（Spike 阶段优先可诊断性）
+debug = true

@@ -1,0 +1,17 @@
+[package]
+name = "winc-search"
+description = "查找的核心会匹配器、按打开文件的规则解码、并行遍历目录并逐块搜索。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-backend = { path = "../winc-backend" }
+winc-core = { path = "../winc-core" }
+memchr = "2"
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+fancy-regex = { version = "0.19.2", default-features = false, features = ["std", "perf", "variable-lookbehinds"] }
+ignore = "0.4"
+encoding_rs = "0.8"
+chardetng = "0.1"

@@ -1,0 +1,92 @@
+export interface WincStatusInfo {
+  version: number;
+  running: boolean;
+  imeAllowed: boolean;
+}
+
+/** 待处理的系统面板请求（takePickRequest 轮询取得；panel：0=选文件 1=选目录 2=保存） */
+export interface WincPickRequest {
+  panel: number;
+  name: string;
+}
+
+/**
+ * 启动真实 winc-app（P1）。
+ * @param density display.densityPixels（鼠标 vp 坐标换物理像素）
+ * @param filesDir context.filesDir（作为 HOME，配置/状态落应用沙箱）
+ * @returns 0 = 已启动/运行中；1 = winc-app 线程已结束；2 = 派生失败；100+ = 参数错误
+ */
+export const startApp: (density: number, filesDir: string) => number;
+
+/** 请求关闭（注入 CloseRequested，winc-app 关闭全部窗口后事件循环自然退出）；返回当前是否仍在运行 */
+export const stopApp: () => number;
+
+/** winc-app 线程判活（诊断/看门） */
+export const appRunning: () => boolean;
+
+export const getVersion: () => WincStatusInfo;
+
+/**
+ * 设置最近授权工作区（T016，dataPreferences 读出；须在 startApp 之前调用，
+ * winc-app 无原生现场时兜底打开该目录）。空串 = 无。
+ */
+export const setStartupFolder: (path: string) => number;
+
+/**
+ * 轮询待处理的系统面板请求（~300ms；同一请求只上报一次；null = 无待处理请求）。
+ * 取得请求后必须以 pickResult/pickFailed 之一回投（含用户取消），请求不可悬空。
+ */
+export const takePickRequest: () => WincPickRequest | null;
+
+/**
+ * 回投选择结果：path = fileUri.FileUri(uri).path 转出的真实路径；null/空串 = 用户取消。
+ */
+export const pickResult: (path: string | null) => number;
+
+/** 回投失败与原因（Picker 异常/无法弹出的降级路径） */
+export const pickFailed: (message: string) => number;
+
+/**
+ * 诊断（T017）：应用进程内 stat + read_dir `path`。
+ * @returns 目录条目数（不含 . / ..）；stat 失败 -1；opendir 失败 -2
+ */
+export const fsProbe: (path: string) => number;
+
+/**
+ * 激活已持久化授权的 URI（T016/T017，native OH_FileShare_ActivatePermission，同步）。
+ * 鸿蒙 PC 持久化授权只入库不生效，新进程须激活，否则工作区 readdir EPERM 空树。
+ * @returns 0 = 激活成功；其余为 FileShare 错误码
+ */
+export const activateUri: (uri: string) => number;
+
+/**
+ * winc-app 当前是否允许 IME 输入（takes_text 门控；T024 IME 桥 ~250ms 轮询：
+ * true 且未挂载 → attach，false 且已挂载 → detach）。
+ */
+export const imeAllowed: () => boolean;
+
+/**
+ * 一次性取走 winc-app 经 set_ime_cursor_area 上报的光标区（窗口相对物理像素
+ * [x, y, w, h]；null = 无新上报，winc 侧按区域变化去重）。
+ * ArkTS 叠加窗口偏移（windowProperties.rect）换算 CursorInfo
+ * （屏幕绝对物理像素）后 updateCursor 锚定候选窗。
+ */
+export const takeImeCursorArea: () => number[] | null;
+
+/**
+ * 框架通道 on('insertText') 提交文本 → Ime::Commit 喂 winc-app 既有插入路径。
+ * @returns 1 = 已注入
+ */
+export const imeCommit: (text: string) => number;
+
+/**
+ * 框架通道 on('deleteLeft') 退格 count 字符 → 合成 BACKSPACE 键对，
+ * 走 winc-app 既有退格键路径。
+ */
+export const imeDeleteLeft: (count: number) => number;
+
+/**
+ * 框架通道 on('sendFunctionKey') 回车（T027）→ 合成 ENTER 键对，
+ * 走 winc-app 既有回车键路径（palette 执行 / 搜索对话框运行 / 编辑器换行）。
+ */
+export const imeEnter: () => number;

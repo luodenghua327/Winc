@@ -1,0 +1,14 @@
+[package]
+name = "winc-syntax"
+description = "语法高亮：语言定义在构建前编译成 DFA 规则数据，运行时逐行查表给出 token。"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+winc-core = { path = "../winc-core" }
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+regex-automata = { version = "0.4.18", default-features = false, features = ["std", "dfa-search"] }
+miniz_oxide = "0.9.1"
+memchr = "2"

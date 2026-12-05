@@ -1,0 +1,12 @@
+[package]
+name = "winc-config"
+description = "用户配置：各平台的配置路径、JSON 读写、字体设置解析。无 GUI 依赖。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+winc-backend = { path = "../winc-backend" }
+winc-syntax = { path = "../winc-syntax" }
+winc-i18n = { path = "../winc-i18n" }

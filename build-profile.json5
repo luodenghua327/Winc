@@ -1,0 +1,56 @@
+{
+  app: {
+    signingConfigs: [
+      {
+        name: 'default',
+        type: 'HarmonyOS',
+        material: {
+          certpath: 'C:\\Users\\33705\\.ohos\\config\\default_MyApplication_dzWjXvbJhxLnP64CDoReMSPdEuNqY2mgBCCvWigeQ=.cer',
+          keyAlias: 'debugKey',
+          keyPassword: '0000001bf4c7fe42a54afc8d413282c3a64de2aa4ecd7c517b67e0ca1ac99ff3916f3a5dedaa8a0c5f56bf',
+          profile: 'C:\\Users\\33705\\.ohos\\config\\default_MyApplication_dzWjXvbJhxLnP64CDoReMSPdEuNqY2mgBCCvWigeQ=.p7b',
+          signAlg: 'SHA256withECDSA',
+          storeFile: 'C:\\Users\\33705\\.ohos\\config\\default_MyApplication_dzWjXvbJhxLnP64CDoReMSPdEuNqY2mgBCCvWigeQ=.p12',
+          storePassword: '0000001bf4c7fe42a54afc8d413282c3a64de2aa4ecd7c517b67e0ca1ac99ff3916f3a5dedaa8a0c5f56bf',
+        },
+      },
+    ],
+    products: [
+      {
+        name: 'default',
+        signingConfig: 'default',
+        targetSdkVersion: '26.0.0',
+        compatibleSdkVersion: '26.0.0',
+        runtimeOS: 'HarmonyOS',
+        buildOption: {
+          strictMode: {
+            caseSensitiveCheck: true,
+            useNormalizedOHMUrl: true,
+          },
+        },
+      },
+    ],
+    buildModeSet: [
+      {
+        name: 'debug',
+      },
+      {
+        name: 'release',
+      },
+    ],
+  },
+  modules: [
+    {
+      name: 'entry',
+      srcPath: './entry',
+      targets: [
+        {
+          name: 'default',
+          applyToProducts: [
+            'default',
+          ],
+        },
+      ],
+    },
+  ],
+}

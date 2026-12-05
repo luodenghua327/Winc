@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "c90cef32-c563-461f-a801-68a3952f44ba",
+    "createdAt": "2026-12-04T19:49:19.522Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fix.jpeg",
+      "sha256": "437054f16c969bd59dda4be8d2e915f8832e3fb829b1566d2abe572643e41c26"
+    },
+    "requirements": {
+      "text": "请给出屏幕截图中以下元素的精确像素级边界框坐标（图像尺寸 3120x2080，以左上角为原点）：1) 蓝色 'Continue' 按钮的边界框（left, top, right, bottom）；2) Winc 设置窗口整体的边界框；3) 'Appearance' 行中 'Light' 选项的边界框。只需要坐标，格式：元素名: [left, top, right, bottom]。",
+      "sha256": "ef1140dd134350dc89bb41695a619fb754e92742c7d21e91c12067cd0df838af"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Winc 设置窗口",
+        "visual_evidence": "屏幕中央显示的深色背景弹窗，标题为 'Winc'，包含 'Appearance'、'Theme' 等设置项。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.9,
+            "reason": "作为应用程序的主窗口或模态对话框，承载所有设置内容。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Appearance 设置行",
+        "visual_evidence": "列表中的第一行，左侧显示 'Appearance' 文本，右侧显示 'Auto'、'Light'、'Dark' 三个选项。",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为设置列表中的一个独立条目。"
+          },
+          {
+            "name": "SegmentedButton",
+            "confidence": 0.85,
+            "reason": "右侧的 'Auto/Light/Dark' 选项呈现为分段按钮样式，用于在互斥选项中进行选择。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Git 开关",
+        "visual_evidence": "列表中标记为 'Git' 的行，右侧有一个圆形的切换开关控件。",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "设置列表的标准条目结构。"
+          },
+          {
+            "name": "Toggle",
+            "confidence": 0.95,
+            "reason": "右侧控件明显为开关（Toggle）组件，用于开启或关闭 Git 功能。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Continue 按钮",
+        "visual_evidence": "窗口底部中央的蓝色矩形按钮，文字为 'Continue'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的操作按钮，用于提交设置并继续下一步。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Theme 下拉选择",
+        "visual_evidence": "列表中标记为 'Theme' 的行，右侧显示 'Winc Ni... Flight' 及一个下拉箭头。",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "显示当前选中值并带有下拉指示器，符合 Select 组件特征。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面采用深色模式（Dark Mode）。",
+      "布局结构清晰，左侧为设置项标签，右侧为对应的控件或值。"
+    ],
+    "uncertainties": []
+  }
+}

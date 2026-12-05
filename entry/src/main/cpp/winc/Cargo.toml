@@ -1,0 +1,27 @@
+# Winc P1 依赖闭包的独立工作区（T005 vendoring）。
+#
+# 上游 `Winc-dev/`（只读）以单一 workspace 组织；本目录把 P1 需要的 crate 平移到这里，
+# 每个crate 的 Cargo.toml 改写为独立清单（不继承 workspace，沿用 P0 M7 的做法），
+# 便于按需裁剪（排除 ohos 不可用依赖）和记录补丁（见 PATCHES.md）。
+#
+# 上游 workspace 成员中未收录的：winc（可执行入口，P1 由 winc-ohos cdylib 替代）、
+# winc-watch、winc-server、xtask。
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+# 调试信息只留行号（同上游）；依赖在 dev 构建下也开优化（同上游）。
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# 与上游 release 的差异（P1 迭代取舍，见 docs/P1-进度.md）：
+# 不开 fat LTO / strip / panic=abort / codegen-units=1（保留调试能力与增量构建速度），
+# 也不做上游的按包分级优化；统一 opt-level = 2 + 行号调试信息。
+[profile.release]
+opt-level = 2
+debug = "line-tables-only"

@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "8d761f5e-6df1-4dbb-8f1f-b5a0416cb2b4",
+    "createdAt": "2026-12-04T11:07:35.766Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m4_front.jpeg",
+      "sha256": "e4e660e0153e84cf8149980112f7187e487a485c3157eb688da8946a4475b724"
+    },
+    "requirements": {
+      "text": "HarmonyOS PC 多窗口桌面截图。重点检查标题为 'label' 的应用窗口：1) 窗口顶部是否有红色文字横幅 'M4B-VERIFY-20261204'；2) 是否有右侧灰白底测试面板：标题 'Winc P0 Spike'，统计文本（C ABI 版本/渲染线程/帧计数/触摸事件/鼠标事件），三个按钮（开始渲染/暂停渲染/重置统计）；3) 左侧渐变渲染区宽度是否约占总宽的 85%（而非 100%）。逐项回答有/没有并给出看到的数字。",
+      "sha256": "089b42af3f6039367401738d50f3f6bde62783a6feb50080dafcb4863bc795e8"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "窗口标题栏",
+        "visual_evidence": "顶部灰色条，左侧有应用图标和文字 'label'，右侧有最小化、最大化、关闭按钮",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.95,
+            "reason": "作为应用窗口的容器，包含标题和系统控制按钮"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "红色验证文本",
+        "visual_evidence": "窗口顶部居中显示的红色文字 'M4B-VERIFY-20261204'",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "用于显示静态文本标签，支持颜色样式设置"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "渐变渲染区域",
+        "visual_evidence": "占据窗口大部分区域的彩色渐变背景，带有网格线，左侧为蓝绿紫渐变，右侧为红黄渐变",
+        "component_candidates": [
+          {
+            "name": "Canvas",
+            "confidence": 0.85,
+            "reason": "适合绘制复杂的渐变背景和网格线，支持自定义绘图"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.7,
+            "reason": "如果渐变是预渲染的图片，可使用 Image 组件显示"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "窗口标题为 'label'，符合测试应用命名",
+      "红色验证文本 'M4B-VERIFY-20261204' 清晰可见，位于窗口顶部中央",
+      "未观察到右侧灰白底测试面板、统计文本或控制按钮",
+      "渐变区域占据整个窗口内容区，无明显左右分栏布局"
+    ],
+    "uncertainties": [
+      "无法确定渐变区域是否由 Canvas 动态绘制还是静态图片",
+      "未观察到要求中的测试面板和控制按钮，可能未在当前视图中显示"
+    ]
+  }
+}

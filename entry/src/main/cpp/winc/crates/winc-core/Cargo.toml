@@ -1,0 +1,13 @@
+[package]
+name = "winc-core"
+description = "文本内核：位置换算、选区、编辑、撤销、光标移动。无 IO、无线程。"
+edition = "2024"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+winc-emoji = { path = "../winc-emoji" }
+ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"

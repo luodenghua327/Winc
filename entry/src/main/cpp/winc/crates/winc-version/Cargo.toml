@@ -1,0 +1,7 @@
+[package]
+name = "winc-version"
+description = "产品版本号：仓库根目录的 VERSION 文件，编译时嵌入。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"

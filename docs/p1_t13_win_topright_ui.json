@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "61ca6536-1051-499d-8fa0-d77f5042441e",
+    "createdAt": "2026-12-04T21:22:20.520Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_win_topright.png",
+      "sha256": "369020771b23d1e31797b964fe7906c6e119f39118f2e6d1373d7cd9caae5419"
+    },
+    "requirements": {
+      "text": "This is the top-right corner of a PC app window (crop x=1850-2250, y=0-90 of a 3120x2080 screen; the window spans -45,-45 to 2136,1439, so this crop shows the window's right edge around screen x=2136 = crop x=286). Identify: where exactly are the window control buttons (minimize, maximize/restore, close)? Give each button's position in CROP coordinates and estimate their centers in crop pixels. Also note the window edge position.",
+      "sha256": "a7ca20786af951e69539de75ae45157ab7616a11aad80f2db5b79b9f78613bc0"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 400,
+      "height": 90
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Unknown",
+        "visual_evidence": "A blurry, low-resolution image showing a blue gradient background and a partial, rounded, light-colored shape at the bottom center. No distinct UI elements, text, or controls are visible.",
+        "component_candidates": [
+          {
+            "name": "Unknown",
+            "confidence": 0.9,
+            "reason": "The image is too blurry and cropped to identify any specific UI components. It appears to be a fragment of a background image or a decorative element."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The provided image is a very small, low-resolution crop that does not contain any identifiable user interface elements."
+    ],
+    "uncertainties": [
+      "The image quality is too low to determine if the visible shapes are part of a UI or simply a background graphic.",
+      "The context of the UI (e.g., application type, platform) is completely unknown, making component identification impossible."
+    ]
+  }
+}

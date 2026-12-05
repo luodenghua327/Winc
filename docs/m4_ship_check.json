@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "10f0464a-1c9e-4af2-bc43-43fe32335247",
+    "createdAt": "2026-12-04T11:12:21.125Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m4_ship.jpeg",
+      "sha256": "0836d83cef43d5b4935ed50d99355b4973e8c6d8c901bc434527209d4c1cb2ee"
+    },
+    "requirements": {
+      "text": "HarmonyOS PC 桌面截图。确认 'label' 应用窗口最终状态：1) 顶部红色横幅是否已移除；2) 右侧面板是否完整（Winc P0 Spike 标题、统计行读数、三个按钮）；3) 请读出统计行当前数字（帧计数等）。简要回答即可。",
+      "sha256": "a0e4687e7e4cecf9e7079df8386694d53a85adb758edec2741a6651eaccaa986"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "应用窗口标题栏",
+        "visual_evidence": "窗口顶部显示应用名称 'label' 以及最小化、最大化、关闭按钮",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.95,
+            "reason": "ArkUI 中用于显示窗口标题和标准控制按钮的容器组件"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "渐变网格画布",
+        "visual_evidence": "左侧占据大部分区域的彩色渐变背景，上面覆盖有白色网格线",
+        "component_candidates": [
+          {
+            "name": "Canvas",
+            "confidence": 0.9,
+            "reason": "用于绘制自定义图形、网格和复杂渐变背景"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.6,
+            "reason": "如果背景是预渲染的图片资源"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "统计信息文本",
+        "visual_evidence": "右侧面板显示的 'C ABI 版本: 1', '渲染线程: 运行中', '帧计数: 178' 等文本行",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示静态或动态更新的文本标签"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.8,
+            "reason": "用于垂直排列这些文本行的布局容器"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "操作按钮组",
+        "visual_evidence": "右侧面板下方的三个按钮：'开始渲染' (蓝色), '暂停渲染' (蓝色), '重置统计' (灰色)",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的可点击交互组件，支持不同样式（如填充色）"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "说明文本",
+        "visual_evidence": "按钮下方的小字说明 '渲染控制只暂停画面更新...'",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "用于显示辅助说明性文字，通常字体较小颜色较淡"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "任务栏/Dock",
+        "visual_evidence": "屏幕底部的应用图标栏，包含搜索、文件夹、设置等图标",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "用于水平排列图标的布局容器"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "用于显示具体的应用图标"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面呈现典型的桌面应用布局，左侧为可视化区域，右侧为控制面板。",
+      "右侧面板包含状态监控（文本）和控制操作（按钮）。",
+      "整体风格符合 HarmonyOS PC 的设计规范。"
+    ],
+    "uncertainties": []
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "2cd7a3a5-e971-452a-987f-a2e3530ad3b7",
+    "createdAt": "2026-12-04T10:36:58.952Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/winc_m3_screenshot.jpeg",
+      "sha256": "4db94003d88b693d5d83559135dd904f117fb44062a0b1349ba09216915bc2a8"
+    },
+    "requirements": {
+      "text": "这是鸿蒙 PC 上一个全屏应用截图。请判断：1) 页面主体是否显示了一个彩色渐变画面（红/绿/蓝通道沿横向/纵向渐变，带有较亮的网格参考线，约每64像素一条）？2) 画面是纯黑/纯白/空白，还是彩色渐变？3) 是否可见状态栏等系统 UI？请具体描述看到的颜色分布。",
+      "sha256": "d86aab4b1e9fe5b7622e5b9ae34ce20bd5857bfe9d036ba599ad4b44265a835c"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "彩色渐变网格画面",
+        "visual_evidence": "窗口主体区域显示了一个复杂的颜色渐变背景，左侧为绿色到紫色的过渡，右侧为红色到黄色的过渡，且画面上覆盖有白色的网格线。",
+        "component_candidates": [
+          {
+            "name": "Canvas",
+            "confidence": 0.9,
+            "reason": "Canvas 组件适合绘制复杂的自定义图形、渐变填充和网格线，能够高效渲染此类视觉效果。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.7,
+            "reason": "如果该渐变画面是预渲染好的静态图片资源，则可以使用 Image 组件进行展示。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "窗口标题栏",
+        "visual_evidence": "窗口顶部包含 'label' 文本以及最小化、最大化、关闭按钮。",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.95,
+            "reason": "这是标准的窗口标题栏区域，包含标题文本和窗口控制按钮，对应 ArkUI 的 TitleBar 组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "窗口容器",
+        "visual_evidence": "包含标题栏和渐变内容的整体矩形区域，具有圆角和阴影。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.9,
+            "reason": "这是一个独立的浮动窗口，承载了内部的所有 UI 元素。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "页面主体确实显示了一个彩色渐变画面，颜色分布复杂，包含红、绿、蓝、紫、黄等多种色调的混合渐变。",
+      "画面上覆盖有较亮的白色网格参考线，网格密度较高，符合每64像素一条的视觉特征。",
+      "画面并非纯黑、纯白或空白，而是色彩丰富的渐变图。",
+      "截图背景可见浏览器地址栏和标签页，表明这是一个运行在浏览器环境中的 Web 应用或演示页面，而非原生鸿蒙 PC 应用的直接截图，但窗口本身模拟了原生应用的外观。"
+    ],
+    "uncertainties": []
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "fda86356-f632-4856-98a0-579d1bbc2213",
+    "createdAt": "2026-12-04T19:51:25.189Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_after_continue.jpeg",
+      "sha256": "ce3f5d398b49592db9f279adcd79f56327604dee6c4d9db9eef3e0af64d8546c"
+    },
+    "requirements": {
+      "text": "这是 HarmonyOS PC 上 Winc 代码编辑器（Rust 自绘 UI，深色主题）点击首次设置向导 Continue 后的截图（3120x2080）。请判断：1) 设置向导是否已关闭，当前显示的是什么界面（主编辑器界面？开始页？侧栏？）；2) 列出所有可见 UI 区域和文字（标题栏、菜单、侧栏、标签页、状态栏、按钮等）；3) 窗口是全屏还是窗口化；4) 有无渲染异常。",
+      "sha256": "e8177718fbb77d360f049235888cb8c7ea62d650c85a8506e4ea228d1ba7b39b"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "窗口标题栏",
+        "visual_evidence": "窗口顶部显示 'label' 文字及最小化、最大化、关闭按钮",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.9,
+            "reason": "标准的窗口顶部控制区域，包含标题和窗口操作按钮"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "标题文本 'Shortcuts'",
+        "visual_evidence": "界面中央顶部的大号白色文字 'Shortcuts'",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示主要标题的文本组件"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "副标题文本",
+        "visual_evidence": "标题下方的灰色小字 'Choose a keymap, or import your shortcuts from another editor'",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示辅助说明的文本组件"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "选项列表 'IntelliJ IDEA Default'",
+        "visual_evidence": "带有键盘图标和右侧对勾的列表项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.85,
+            "reason": "列表中的单个条目，包含图标、文本和选中状态指示"
+          },
+          {
+            "name": "Radio",
+            "confidence": 0.7,
+            "reason": "表示单选状态，但视觉上更像列表项"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "选项列表 'VS Code'",
+        "visual_evidence": "带有键盘图标的列表项，未选中",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.85,
+            "reason": "列表中的单个条目"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "底部按钮组 'Back' 和 'Done'",
+        "visual_evidence": "界面底部右侧的两个矩形按钮，分别为深色和蓝色",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的操作按钮，用于导航或确认"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "背景窗口 '无线调试'",
+        "visual_evidence": "前景窗口后方可见的另一个窗口标题栏",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.9,
+            "reason": "操作系统层面的窗口容器"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面处于深色模式（Dark Mode）。",
+      "这是一个多窗口环境，前景窗口遮挡了背景窗口。",
+      "当前界面是一个设置向导或配置页面的步骤页。"
+    ],
+    "uncertainties": [
+      "无法确定具体的列表组件类型（如 List, Grid 或 Column），只能推断其包含 ListItem。",
+      "无法确定按钮的具体样式变体（如 PrimaryButton 或 SecondaryButton），统称为 Button。"
+    ]
+  }
+}

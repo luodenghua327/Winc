@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "7db367ae-6385-458e-8b44-1cd6a95ac9e4",
+    "createdAt": "2026-12-04T21:57:30.455Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_topleft.png",
+      "sha256": "35bfeb23e5ba8ea5051ca974f38622f62f71f7e972ea4f8624bf1fd4d8f1c646"
+    },
+    "requirements": {
+      "text": "What exactly is shown in this crop? Is it a context menu, an app panel, or part of a code editor (line-number gutter, text)? List every text item you can read, with its approximate vertical position (top/middle/bottom of the crop).",
+      "sha256": "e5cd2273b802e5c82484277fead077a5ea620a891039f5b914e04ccb07ef45bf"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 500,
+      "height": 750
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "自动排序",
+        "visual_evidence": "列表顶部的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项，通常由 ListItem 承载。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "排序",
+        "visual_evidence": "带有右侧箭头图标的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "包含文本和导航箭头，是典型的子菜单入口项。"
+          },
+          {
+            "name": "ArrowRight",
+            "confidence": 0.9,
+            "reason": "右侧的箭头图标指示有下一级菜单。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "桌面和个性化",
+        "visual_evidence": "列表中的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "编辑壁纸",
+        "visual_evidence": "列表中的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "显示和亮度",
+        "visual_evidence": "列表中的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "添加卡片",
+        "visual_evidence": "列表中的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项。"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "撤销 重命名 (U) Ctrl+Z",
+        "visual_evidence": "包含操作名称和快捷键的文本行",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立操作项。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.8,
+            "reason": "用于显示具体的文本内容和快捷键提示。"
+          }
+        ]
+      },
+      {
+        "id": "component-8",
+        "name": "从其他设备导入",
+        "visual_evidence": "底部灰色的文本项",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "作为菜单中的独立选项，灰色表示当前不可用。"
+          }
+        ]
+      },
+      {
+        "id": "component-9",
+        "name": "菜单容器",
+        "visual_evidence": "包含所有选项的半透明圆角矩形背景区域",
+        "component_candidates": [
+          {
+            "name": "Menu",
+            "confidence": 0.95,
+            "reason": "整体结构符合右键菜单或上下文菜单的特征。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.8,
+            "reason": "内部元素垂直排列，通常使用 Column 布局。"
+          }
+        ]
+      },
+      {
+        "id": "component-10",
+        "name": "分割线",
+        "visual_evidence": "选项之间的细横线",
+        "component_candidates": [
+          {
+            "name": "Divider",
+            "confidence": 0.9,
+            "reason": "用于在视觉上分隔不同的菜单项组。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个典型的桌面环境右键上下文菜单。",
+      "菜单项包含文本、导航箭头、快捷键提示以及禁用状态（灰色文本）。",
+      "背景具有毛玻璃或半透明效果。"
+    ],
+    "uncertainties": []
+  }
+}

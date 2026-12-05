@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "a2ef7f2d-035f-48d9-b9a2-dbfa0db179a7",
+    "createdAt": "2026-12-04T19:50:55.035Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_fix_btnregion.jpeg",
+      "sha256": "f7706ed19a9e2f60d741ac602ae03ea04a40e8e203a17ebc9dd05472e4f4f1c5"
+    },
+    "requirements": {
+      "text": "这是 Winc 设置向导底部区域放大图（原图坐标 x∈[1550,2250], y∈[1330,1630]）。请描述图中所有可见文字与控件，特别注意：1) 是否有蓝色 'Continue' 按钮，其上的文字是什么；2) 按钮左侧还有什么文字或按钮；3) 各元素在本图中的大致位置（左/中/右，上/下）。",
+      "sha256": "6102f55da81721c610717fa363abfb312459ba9ffb8ae132d44b92ddb82c519a"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 700,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Continue 按钮",
+        "visual_evidence": "屏幕中央有一个蓝色的圆角矩形按钮，上面写着白色的 'Continue' 文字。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "这是一个标准的可点击操作按钮，用于触发下一步操作，符合 Button 组件的定义。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "顶部开关控件",
+        "visual_evidence": "屏幕顶部中央有一个灰色的轨道，左侧有一个白色的圆形滑块，呈现关闭状态的开关样式。",
+        "component_candidates": [
+          {
+            "name": "Toggle",
+            "confidence": 0.9,
+            "reason": "这是典型的开关（Switch/Toggle）UI 模式，用于切换布尔状态。在 ArkUI 中通常对应 Toggle 组件。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面背景为深色（Dark Mode）。",
+      "布局呈现垂直排列，上方为开关，下方为主要操作按钮。"
+    ],
+    "uncertainties": []
+  }
+}

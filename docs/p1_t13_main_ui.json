@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "eea8c656-594b-4382-8b16-f2694e06e391",
+    "createdAt": "2026-12-04T19:52:35.720Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_main.jpeg",
+      "sha256": "1b3423e2a31b4a923ab746a637c39d44aaeeac0a1b9af170f18c29500fc2a076"
+    },
+    "requirements": {
+      "text": "这是 HarmonyOS PC 上 Winc 代码编辑器完成首次设置向导后的截图（3120x2080，深色主题）。请判断：1) 向导是否全部完成，当前显示的是 Winc 主编辑器界面（自绘标题栏/菜单栏、左侧开始页或侧栏、编辑区、状态栏）？2) 详细列出可见文字内容（菜单项、标题、按钮、提示语、状态栏文字等）；3) 窗口形态（全屏/窗口化）；4) 有无渲染异常（花屏/黑块/乱码）。",
+      "sha256": "6c5865f6b7ee51519e44c5c78eaae535e9950a68e798ee313cae3675ab75d24d"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Winc 应用主窗口",
+        "visual_evidence": "深色背景的矩形窗口，包含标题栏（显示 'label' 及控制按钮）和深色内容区域。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.95,
+            "reason": "作为应用的最外层容器，承载标题栏和主内容，符合 Window 组件特征。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "应用标题栏",
+        "visual_evidence": "窗口顶部的浅灰色条带，左侧有蓝色图标和 'label' 文字，右侧有最小化、最大化、关闭按钮。",
+        "component_candidates": [
+          {
+            "name": "TitleBar",
+            "confidence": 0.9,
+            "reason": "位于窗口顶部，包含应用图标、标题文本和标准的窗口控制按钮组。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "应用名称与版本信息",
+        "visual_evidence": "窗口中央显示的大号文字 'Winc' 及其下方的小号灰色文字 'Version 0.2.441'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于展示静态文本信息，通过字体大小和颜色区分层级。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "功能操作列表",
+        "visual_evidence": "垂直排列的四个选项：'Settings', 'New File', 'Open File', 'Open Folder'，每个选项左侧有图标，右侧有快捷键提示。",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.85,
+            "reason": "垂直排列的交互项集合，适合使用 List 组件进行渲染。"
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "列表中的每一项（如 Settings, New File）都是一个独立的交互单元。"
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "每个列表项内部采用水平布局，包含图标、文本和快捷键标签。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "快捷键提示标签",
+        "visual_evidence": "列表项右侧显示的灰色胶囊状背景文字，如 'Ctrl+Alt+S' 和 'Alt+Insert'。",
+        "component_candidates": [
+          {
+            "name": "Badge",
+            "confidence": 0.8,
+            "reason": "用于展示辅助信息或状态标签，具有特定的背景色和圆角样式。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.7,
+            "reason": "基础的文本展示组件，配合背景容器实现视觉效果。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "桌面图标网格",
+        "visual_evidence": "屏幕左侧和右侧排列的应用程序图标，如 '回收站', '果办OfficeAce', 'Moonlight V+' 等。",
+        "component_candidates": [
+          {
+            "name": "Grid",
+            "confidence": 0.9,
+            "reason": "桌面图标通常以网格形式排列，支持多行多列布局。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.95,
+            "reason": "用于显示应用程序的图标图像。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "显示图标下方的应用名称。"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "底部任务栏",
+        "visual_evidence": "屏幕底部的长条区域，包含搜索框、应用图标、系统托盘（时间、音量、网络等）。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "任务栏内容主要呈水平线性排列。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "任务栏中的应用图标和系统状态图标。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面处于深色模式（Dark Mode），背景为深灰/黑色，文字主要为白色或浅灰色。",
+      "Winc 应用窗口悬浮于桌面之上，遮挡了部分背景窗口（如设置窗口）。",
+      "界面布局清晰，主要交互集中在窗口中央的启动菜单区域。"
+    ],
+    "uncertainties": [
+      "无法确定 'Settings', 'New File' 等列表项的具体点击交互逻辑（是跳转页面还是弹出对话框）。",
+      "无法确定窗口标题栏是否为系统原生标题栏还是应用自定义绘制的标题栏（Custom TitleBar）。"
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "winc-i18n"
+description = "界面文案的多语言：fluent 格式的语言包、界面语言的选择、消息的查找和格式化。"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"

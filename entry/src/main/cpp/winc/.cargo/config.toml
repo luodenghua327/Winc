@@ -1,0 +1,23 @@
+# Windows 交叉编译 aarch64-unknown-linux-ohos：DevEco Studio 自带 OHOS NDK clang。
+# 与 ../winc-ohos/.cargo/config.toml 同源（T005 从其复制）；winc/ 工作区独立构建用。
+[target.aarch64-unknown-linux-ohos]
+linker = "D:/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+    "-C", "link-arg=--target=aarch64-unknown-linux-ohos",
+    # Rust cdylib 默认无 SONAME，lld 会把完整路径写进依赖方 DT_NEEDED（真机加载失败）。
+    # 该工作区产出 rlib（供 winc-ohos cdylib 链接），soname 由 winc-ohos 侧设置，这里不重复。
+]
+
+# x86_64 模拟器目标（2026-12-05 验收环境策略；与 winc-ohos/.cargo/config.toml 同源）。
+[target.x86_64-unknown-linux-ohos]
+linker = "D:/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+    "-C", "link-arg=--target=x86_64-unknown-linux-ohos",
+]
+
+# crates.io 官方 sparse index 在本机网络下更新易卡死，统一走 rsproxy.cn 镜像。
+[source.crates-io]
+replace-with = "rsproxy"
+
+[source.rsproxy]
+registry = "sparse+https://rsproxy.cn/index/"

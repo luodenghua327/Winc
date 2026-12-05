@@ -1,0 +1,458 @@
+/*
+ * xcomp.cpp — XComponent surface 生命周期、输入事件捕获、整帧呈现（P1）。
+ *
+ * P0 的 C++ 渲染线程已移除：帧节奏由 Rust 侧 winc-app 事件循环驱动，
+ * draw() 经呈现回调（WincPresentFrame）把快照交回本文件上屏。
+ *
+ * 输入链：OH_NativeXComponent 原生回调（键盘/鼠标/触摸/滚轮）→ render_bridge.h
+ * v6 C ABI 注入 → winit OHOS 后端全局事件队列 → winc-app 事件循环。
+ * 修饰键位掩码由本文件自跟踪（GetKeyEventModifierKeyStates 位布局无公开文档）。
+ */
+#include "xcomp.h"
+#include "render_bridge.h"
+
+#include <ace/xcomponent/native_interface_xcomponent.h>
+#include <arkui/ui_input_event.h>
+#include <hilog/log.h>
+#include <native_buffer/buffer_common.h>
+#include <native_buffer/native_buffer.h>
+#include <native_window/external_window.h>
+
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+#undef LOG_DOMAIN
+#undef LOG_TAG
+#define LOG_DOMAIN 0x0057
+#define LOG_TAG "winc.p1"
+
+namespace {
+
+/* 修饰键位掩码（与 winit::platform::ohos 一致，见 render_bridge.h） */
+constexpr uint32_t WINC_MOD_CTRL = 1;
+constexpr uint32_t WINC_MOD_SHIFT = 2;
+constexpr uint32_t WINC_MOD_ALT = 4;
+constexpr uint32_t WINC_MOD_SUPER = 8;
+
+/*
+ * buffer 映射缓存：API 26 起 BufferHandle.virAddr 不预映射，
+ * 需 OH_NativeBuffer_FromNativeWindowBuffer + Map 获得 CPU 可写地址。
+ * buffer 队列循环复用（通常 3~4 块），映射一次后复用，surface 销毁时统一 Unmap。
+ */
+struct MappedBuffer {
+    OHNativeWindowBuffer *key = nullptr;
+    OH_NativeBuffer *nativeBuffer = nullptr;
+    void *virAddr = nullptr;
+    int32_t width = 0;
+    int32_t height = 0;
+    int32_t strideBytes = 0;
+};
+constexpr int MAX_MAPPED = 8;
+MappedBuffer g_mapped[MAX_MAPPED];
+/* surface 变化（全屏切换等）导致 buffer 队列重建时置位，由下一次呈现调用统一失效缓存，
+ * 避免跨线程并发 unmap；缓存条目另持 Reference，重建窗口内旧映射保持有效不崩溃 */
+std::atomic<bool> g_surfaceDirty{false};
+
+std::mutex g_winMutex;
+OHNativeWindow *g_window = nullptr; // g_winMutex 保护
+std::atomic<double> g_scale{1.0};
+std::atomic<uint32_t> g_modifiers{0};
+std::atomic<uint64_t> g_presentCount{0};
+std::atomic<uint64_t> g_presentFail{0};
+
+/* 找到或新映射一块 window buffer；失败返回 nullptr */
+MappedBuffer *FindOrMapBuffer(OHNativeWindowBuffer *key)
+{
+    for (int i = 0; i < MAX_MAPPED; i++) {
+        if (g_mapped[i].key == key && g_mapped[i].virAddr != nullptr) {
+            return &g_mapped[i];
+        }
+    }
+    OH_NativeBuffer *nativeBuffer = nullptr;
+    if (OH_NativeBuffer_FromNativeWindowBuffer(key, &nativeBuffer) != 0 || nativeBuffer == nullptr) {
+        OH_LOG_WARN(LOG_APP, "FromNativeWindowBuffer failed");
+        return nullptr;
+    }
+    void *virAddr = nullptr;
+    if (OH_NativeBuffer_Map(nativeBuffer, &virAddr) != 0 || virAddr == nullptr) {
+        OH_LOG_WARN(LOG_APP, "OH_NativeBuffer_Map failed");
+        return nullptr;
+    }
+    // 持引用：即使 buffer 被队列 detach/释放，映射在本进程内也保持有效（防 SIGSEGV）
+    if (OH_NativeBuffer_Reference(nativeBuffer) != 0) {
+        OH_LOG_WARN(LOG_APP, "OH_NativeBuffer_Reference failed");
+        OH_NativeBuffer_Unmap(nativeBuffer);
+        return nullptr;
+    }
+    OH_NativeBuffer_Config config = {};
+    OH_NativeBuffer_GetConfig(nativeBuffer, &config);
+    for (int i = 0; i < MAX_MAPPED; i++) {
+        if (g_mapped[i].key == nullptr) {
+            g_mapped[i] = {key, nativeBuffer, virAddr, config.width, config.height, config.stride};
+            return &g_mapped[i];
+        }
+    }
+    OH_LOG_WARN(LOG_APP, "mapped cache full");
+    OH_NativeBuffer_Unmap(nativeBuffer);
+    OH_NativeBuffer_Unreference(nativeBuffer);
+    return nullptr;
+}
+
+void UnmapAllBuffers()
+{
+    for (int i = 0; i < MAX_MAPPED; i++) {
+        if (g_mapped[i].key != nullptr) {
+            OH_NativeBuffer_Unmap(g_mapped[i].nativeBuffer);
+            OH_NativeBuffer_Unreference(g_mapped[i].nativeBuffer);
+            g_mapped[i] = {};
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// surface 生命周期
+// ---------------------------------------------------------------------------
+
+void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window)
+{
+    char id[OH_XCOMPONENT_ID_LEN_MAX + 1] = {0};
+    uint64_t idSize = 0;
+    OH_NativeXComponent_GetXComponentId(component, id, &idSize);
+
+    OHNativeWindow *nw = static_cast<OHNativeWindow *>(window);
+    // 显式 RGBX_8888：默认可能为 RGBA_8888，其 alpha 通道会把不透明帧渲成透明
+    int32_t fmt = static_cast<int32_t>(NATIVEBUFFER_PIXEL_FMT_RGBX_8888);
+    int32_t ret = OH_NativeWindow_NativeWindowHandleOpt(nw, SET_FORMAT, fmt);
+
+    uint64_t width = 0;
+    uint64_t height = 0;
+    OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
+
+    {
+        std::lock_guard<std::mutex> lock(g_winMutex);
+        g_window = nw;
+    }
+    g_surfaceDirty.store(true, std::memory_order_release);
+    winc_ohos_attach_window(nw, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                            g_scale.load(std::memory_order_relaxed));
+    OH_LOG_INFO(LOG_APP,
+                "surface created id=%{public}s %{public}llux%{public}llu scale=%{public}.2f setFormat ret=%{public}d",
+                id, static_cast<unsigned long long>(width), static_cast<unsigned long long>(height),
+                g_scale.load(std::memory_order_relaxed), ret);
+}
+
+void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window)
+{
+    uint64_t width = 0;
+    uint64_t height = 0;
+    if (OH_NativeXComponent_GetXComponentSize(component, window, &width, &height) != 0) {
+        return;
+    }
+    // 队列可能重建（全屏切换）：置脏标志，下一次呈现统一 unmap
+    g_surfaceDirty.store(true, std::memory_order_release);
+    winc_ohos_surface_changed(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    OH_LOG_INFO(LOG_APP, "surface changed %{public}llux%{public}llu",
+                static_cast<unsigned long long>(width), static_cast<unsigned long long>(height));
+}
+
+void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_winMutex);
+        g_window = nullptr;
+    }
+    UnmapAllBuffers();
+    winc_ohos_detach_window();
+    OH_LOG_INFO(LOG_APP, "surface destroyed (presents=%{public}llu fail=%{public}llu)",
+                static_cast<unsigned long long>(g_presentCount.load()),
+                static_cast<unsigned long long>(g_presentFail.load()));
+}
+
+// ---------------------------------------------------------------------------
+// 键盘：自跟踪修饰键位掩码 + keycode 注入
+// ---------------------------------------------------------------------------
+
+void OnKeyEventCB(OH_NativeXComponent *component, void *window)
+{
+    OH_NativeXComponent_KeyEvent *keyEvent = nullptr;
+    if (OH_NativeXComponent_GetKeyEvent(component, &keyEvent) != 0 || keyEvent == nullptr) {
+        return;
+    }
+    OH_NativeXComponent_KeyAction action = OH_NATIVEXCOMPONENT_KEY_ACTION_UNKNOWN;
+    OH_NativeXComponent_KeyCode code = KEY_UNKNOWN;
+    OH_NativeXComponent_GetKeyEventAction(keyEvent, &action);
+    OH_NativeXComponent_GetKeyEventCode(keyEvent, &code);
+
+    const bool pressed = (action == OH_NATIVEXCOMPONENT_KEY_ACTION_DOWN);
+    const bool released = (action == OH_NATIVEXCOMPONENT_KEY_ACTION_UP);
+    if (!pressed && !released) {
+        return;
+    }
+
+    // 修饰键自跟踪：GetKeyEventModifierKeyStates 位布局无公开文档，不依赖
+    uint32_t bit = 0;
+    switch (code) {
+        case KEY_SHIFT_LEFT:
+        case KEY_SHIFT_RIGHT:
+            bit = WINC_MOD_SHIFT;
+            break;
+        case KEY_CTRL_LEFT:
+        case KEY_CTRL_RIGHT:
+            bit = WINC_MOD_CTRL;
+            break;
+        case KEY_ALT_LEFT:
+        case KEY_ALT_RIGHT:
+            bit = WINC_MOD_ALT;
+            break;
+        case KEY_META_LEFT:
+        case KEY_META_RIGHT:
+            bit = WINC_MOD_SUPER;
+            break;
+        default:
+            break;
+    }
+    if (bit != 0) {
+        uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+        mods = pressed ? (mods | bit) : (mods & ~bit);
+        g_modifiers.store(mods, std::memory_order_relaxed);
+        OH_LOG_INFO(LOG_APP, "modifier keycode=%{public}d %{public}s mods=0x%{public}x", static_cast<int>(code),
+                    pressed ? "down" : "up", g_modifiers.load(std::memory_order_relaxed));
+    }
+
+    bool capsLock = false;
+    OH_NativeXComponent_GetKeyEventCapsLockState(keyEvent, &capsLock);
+    winc_ohos_key_event(static_cast<int32_t>(code), pressed ? 1 : 0, 0,
+                        g_modifiers.load(std::memory_order_relaxed), capsLock ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// 鼠标 / 滚轮 / 触摸
+// ---------------------------------------------------------------------------
+
+void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
+{
+    OH_NativeXComponent_MouseEvent event;
+    if (OH_NativeXComponent_GetMouseEvent(component, window, &event) != 0) {
+        return;
+    }
+    // 鼠标事件坐标单位为 vp：× scale 换物理像素（winc 侧按物理像素消费）
+    const double scale = g_scale.load(std::memory_order_relaxed);
+    const double x = static_cast<double>(event.x) * scale;
+    const double y = static_cast<double>(event.y) * scale;
+    const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+
+    switch (event.action) {
+        case OH_NATIVEXCOMPONENT_MOUSE_PRESS:
+        case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: {
+            const bool pressed = (event.action == OH_NATIVEXCOMPONENT_MOUSE_PRESS);
+            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), pressed ? 1 : 0, mods);
+            winc_ohos_cursor_moved(x, y, mods); // 点击时同步指针位置
+            OH_LOG_INFO(LOG_APP, "mouse %{public}s button=0x%{public}x (%{public}.1f,%{public}.1f)",
+                        pressed ? "press" : "release", static_cast<int>(event.button), x, y);
+            break;
+        }
+        case OH_NATIVEXCOMPONENT_MOUSE_MOVE:
+            winc_ohos_cursor_moved(x, y, mods);
+            break;
+        default:
+            break;
+    }
+}
+
+void DispatchHoverEventCB(OH_NativeXComponent *component, bool isHover)
+{
+    // 悬停进出：不需要向 winc 报告（winc 无 hover 概念，P1 用 pointer 移动即可）
+}
+
+/* 滚轮：API 12 UIInputEvent 轴事件回调（MouseEvent 无滚轮字段） */
+void OnAxisEventCB(OH_NativeXComponent *component, ArkUI_UIInputEvent *event, ArkUI_UIInputEvent_Type type)
+{
+    if (type != ARKUI_UIINPUTEVENT_TYPE_AXIS || event == nullptr) {
+        OH_LOG_INFO(LOG_APP, "axis cb: skip type=%{public}d null=%{public}d",
+                    static_cast<int>(type), event == nullptr ? 1 : 0);
+        return;
+    }
+    const double vertical = OH_ArkUI_AxisEvent_GetVerticalAxisValue(event);
+    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f", vertical);
+    if (vertical == 0.0) {
+        return; // 横向滚轮 P1 不消费
+    }
+    winc_ohos_mouse_wheel(vertical, g_modifiers.load(std::memory_order_relaxed));
+}
+
+void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
+{
+    OH_NativeXComponent_TouchEvent event;
+    if (OH_NativeXComponent_GetTouchEvent(component, window, &event) != 0) {
+        return;
+    }
+    // SDK 触摸枚举（DOWN=0/UP=1/MOVE=2/CANCEL=3）→ 胶水相位（0=Started/1=Moved/2=Ended/3=Cancelled）
+    uint32_t phase = 0xff;
+    switch (event.type) {
+        case OH_NATIVEXCOMPONENT_DOWN:
+            phase = 0;
+            break;
+        case OH_NATIVEXCOMPONENT_MOVE:
+            phase = 1;
+            break;
+        case OH_NATIVEXCOMPONENT_UP:
+            phase = 2;
+            break;
+        case OH_NATIVEXCOMPONENT_CANCEL:
+            phase = 3;
+            break;
+        default:
+            return;
+    }
+    winc_ohos_touch(phase, static_cast<double>(event.x), static_cast<double>(event.y),
+                    static_cast<uint64_t>(static_cast<uint32_t>(event.id)), event.force);
+}
+
+// ---------------------------------------------------------------------------
+// 前后台（surface show/hide，API 12）→ winit Focused
+// ---------------------------------------------------------------------------
+
+void OnSurfaceShowCB(OH_NativeXComponent *component, void *window)
+{
+    winc_ohos_focused(1);
+    OH_LOG_INFO(LOG_APP, "app foreground -> focused");
+}
+
+void OnSurfaceHideCB(OH_NativeXComponent *component, void *window)
+{
+    winc_ohos_focused(0);
+    OH_LOG_INFO(LOG_APP, "app background -> unfocused");
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// 呈现回调（winc-app 线程调用，render_bridge.h v6 契约）
+// ---------------------------------------------------------------------------
+
+// TEMP-DIAG: 静默失败路径的阶段日志（模拟器 x86_64 黑屏排查，验收后移除）
+static void LogPresentFail(const char *stage, int32_t code)
+{
+    static std::atomic<uint64_t> s_logged{0};
+    const uint64_t n = s_logged.fetch_add(1, std::memory_order_relaxed);
+    if (n < 3 || n % 120 == 0) {
+        OH_LOG_WARN(LOG_APP, "present fail at %{public}s #%{public}llu code=%{public}d", stage,
+                    static_cast<unsigned long long>(n), static_cast<int>(code));
+    }
+}
+
+extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint32_t height)
+{
+    if (pixels == nullptr || width == 0 || height == 0) {
+        return 1;
+    }
+    OHNativeWindow *window = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_winMutex);
+        window = g_window;
+    }
+    if (window == nullptr) {
+        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        // TEMP-DIAG: 一次性记录失败阶段（模拟器 x86_64 黑屏排查，验收后移除）
+        LogPresentFail("no-window", -1);
+        return 1;
+    }
+    // surface 变化（全屏切换 → buffer 队列重建）后，统一失效映射缓存
+    if (g_surfaceDirty.exchange(false, std::memory_order_acq_rel)) {
+        UnmapAllBuffers();
+    }
+
+    OHNativeWindowBuffer *buffer = nullptr;
+    int fenceFd = -1;
+    int32_t ret = OH_NativeWindow_NativeWindowRequestBuffer(window, &buffer, &fenceFd);
+    if (ret != 0 || buffer == nullptr) {
+        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        // TEMP-DIAG
+        LogPresentFail("request-buffer", ret);
+        return 1;
+    }
+
+    MappedBuffer *mapped = FindOrMapBuffer(buffer);
+    if (mapped == nullptr || mapped->width <= 0 || mapped->height <= 0 || mapped->virAddr == nullptr) {
+        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        // TEMP-DIAG
+        LogPresentFail("map-buffer", 0);
+        return 1;
+    }
+
+    // 快照（u32 位序 A<<24|R<<16|G<<8|B，紧凑行距）→ RGBX_8888（u32 位序 X<<24|B<<16|G<<8|R）：
+    // R/B 字节位互换并丢弃 alpha，按 RequestBuffer stride 逐行写。P0 M6 真机验证过的转换式。
+    const uint32_t rows = height < static_cast<uint32_t>(mapped->height)
+                              ? height : static_cast<uint32_t>(mapped->height);
+    const uint32_t cols = width < static_cast<uint32_t>(mapped->width)
+                              ? width : static_cast<uint32_t>(mapped->width);
+    const uint32_t dstPitch = (mapped->strideBytes >= static_cast<int32_t>(cols * 4))
+                                  ? static_cast<uint32_t>(mapped->strideBytes) / 4 : cols;
+    uint32_t *dstBase = static_cast<uint32_t *>(mapped->virAddr);
+    for (uint32_t y = 0; y < rows; y++) {
+        const uint32_t *src = pixels + y * width;
+        uint32_t *dst = dstBase + y * dstPitch;
+        for (uint32_t x = 0; x < cols; x++) {
+            const uint32_t s = src[x];
+            dst[x] = ((s & 0x00ff0000) >> 16) | (s & 0x0000ff00) | ((s & 0x000000ff) << 16);
+        }
+    }
+
+    // 全幅脏区提交；fenceFd 由系统关闭
+    Region region{nullptr, 0};
+    OH_NativeWindow_NativeWindowFlushBuffer(window, buffer, fenceFd, region);
+
+    const uint64_t n = g_presentCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 3) {
+        // TEMP-DIAG: 前几帧确认成功上屏（验收后移除）
+        OH_LOG_INFO(LOG_APP, "present #%{public}llu ok %{public}ux%{public}u -> %{public}dx%{public}d stride=%{public}d",
+                    static_cast<unsigned long long>(n), width, height, mapped->width, mapped->height,
+                    static_cast<int>(mapped->strideBytes));
+    }
+    if (n % 240 == 0) {
+        OH_LOG_INFO(LOG_APP, "presented %{public}llu frames (fail=%{public}llu)", static_cast<unsigned long long>(n),
+                    static_cast<unsigned long long>(g_presentFail.load()));
+    }
+    return 0;
+}
+
+void WincSetScale(double scale)
+{
+    if (scale > 0.0) {
+        g_scale.store(scale, std::memory_order_relaxed);
+    }
+}
+
+void WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
+{
+    if (nativeXComponent == nullptr) {
+        return;
+    }
+    static OH_NativeXComponent_Callback surfaceCallback;
+    surfaceCallback.OnSurfaceCreated = OnSurfaceCreatedCB;
+    surfaceCallback.OnSurfaceChanged = OnSurfaceChangedCB;
+    surfaceCallback.OnSurfaceDestroyed = OnSurfaceDestroyedCB;
+    surfaceCallback.DispatchTouchEvent = DispatchTouchEventCB;
+    int32_t ret = OH_NativeXComponent_RegisterCallback(nativeXComponent, &surfaceCallback);
+    OH_LOG_INFO(LOG_APP, "register surface/touch callback ret=%{public}d", ret);
+
+    static OH_NativeXComponent_MouseEvent_Callback mouseCallback;
+    mouseCallback.DispatchMouseEvent = DispatchMouseEventCB;
+    mouseCallback.DispatchHoverEvent = DispatchHoverEventCB;
+    ret = OH_NativeXComponent_RegisterMouseEventCallback(nativeXComponent, &mouseCallback);
+    OH_LOG_INFO(LOG_APP, "register mouse callback ret=%{public}d", ret);
+
+    ret = OH_NativeXComponent_RegisterKeyEventCallback(nativeXComponent, OnKeyEventCB);
+    OH_LOG_INFO(LOG_APP, "register key callback ret=%{public}d", ret);
+
+    ret = OH_NativeXComponent_RegisterUIInputEventCallback(nativeXComponent, OnAxisEventCB,
+                                                           ARKUI_UIINPUTEVENT_TYPE_AXIS);
+    OH_LOG_INFO(LOG_APP, "register axis(wheel) callback ret=%{public}d", ret);
+
+    ret = OH_NativeXComponent_RegisterSurfaceShowCallback(nativeXComponent, OnSurfaceShowCB);
+    OH_LOG_INFO(LOG_APP, "register surface show callback ret=%{public}d", ret);
+
+    ret = OH_NativeXComponent_RegisterSurfaceHideCallback(nativeXComponent, OnSurfaceHideCB);
+    OH_LOG_INFO(LOG_APP, "register surface hide callback ret=%{public}d", ret);
+}

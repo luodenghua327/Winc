@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "bd2b50aa-3e6b-4b83-a315-0d82ad02bb36",
+    "createdAt": "2026-12-04T11:42:03.012Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m5_fs_pass.jpeg",
+      "sha256": "2831060c9510cde2edf56f5d3ce7f6fa310f0b4344ceadb667128b24aa83bbaa"
+    },
+    "requirements": {
+      "text": "这是鸿蒙 PC 真机截图。检查右侧面板：1) 是否显示 '结果: 全部通过 ✓'；2) 列出可见的 ✓/✗ 结果行（stat/walk/write/mmap/inotify）；3) '目录:' 显示什么路径。简要回答。",
+      "sha256": "8f6786ea66ad180298bc4c940af70a2bda23a6c4847c1eff5ed9c583a55b0672"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "时间显示",
+        "visual_evidence": "屏幕中央上方显示巨大的白色数字 '07:41'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示大字号的时间文本。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "日期显示",
+        "visual_evidence": "时间下方显示 '12月4日 星期五 十月廿六'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示日期和农历信息。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "密码输入框",
+        "visual_evidence": "屏幕下方有一个输入区域，提示文字为 '输入锁屏密码'，右侧有眼睛图标。",
+        "component_candidates": [
+          {
+            "name": "TextInput",
+            "confidence": 0.9,
+            "reason": "用于接收用户输入的密码文本。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "右侧的眼睛图标通常用于切换密码可见性。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "解锁提示文本",
+        "visual_evidence": "输入框下方显示 '使用密码、指纹或人脸解锁'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "显示辅助说明文本。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "状态栏图标",
+        "visual_evidence": "屏幕右上角显示电池电量 '80'、充电图标和输入法 '英'。",
+        "component_candidates": [
+          {
+            "name": "StatusBar",
+            "confidence": 0.95,
+            "reason": "系统状态栏的标准布局。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "帮助图标",
+        "visual_evidence": "输入框上方有一个问号 '?' 图标。",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.85,
+            "reason": "通常作为帮助或说明按钮的图标。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "这是一个锁屏界面，背景为全屏壁纸（动漫角色）。",
+      "界面布局居中，主要元素垂直排列。"
+    ],
+    "uncertainties": []
+  }
+}

@@ -1,0 +1,27 @@
+# Windows 交叉编译 OHOS：DevEco Studio 自带 OHOS NDK clang。
+# 无 .cmd wrapper，需显式传 --target；M1 已用 hello crate 验证此配置。
+[target.aarch64-unknown-linux-ohos]
+linker = "D:/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+    "-C", "link-arg=--target=aarch64-unknown-linux-ohos",
+    # Rust cdylib 默认无 SONAME，lld 会把完整路径写进依赖方 DT_NEEDED（真机加载失败）。
+    # 显式设置 soname，使 libentry.so 记录为 libwinc_ohos.so。
+    "-C", "link-arg=-Wl,-soname,libwinc_ohos.so",
+]
+
+# x86_64 模拟器目标（2026-12-05 验收环境策略：模拟器为 x86_64 ABI，真机为 arm64；
+# 双 ABI 同链路，仅 triple 不同，sysroot usr/lib/x86_64-linux-ohos 已核对在场）。
+[target.x86_64-unknown-linux-ohos]
+linker = "D:/DevEco Studio/sdk/default/openharmony/native/llvm/bin/clang.exe"
+rustflags = [
+    "-C", "link-arg=--target=x86_64-unknown-linux-ohos",
+    "-C", "link-arg=-Wl,-soname,libwinc_ohos.so",
+]
+
+# 2026-12-04：crates.io 官方 sparse index 更新持续卡死（今早正常），切换 rsproxy.cn 镜像。
+# 源替换对手动 cargo build 与 CMake 构建（WORKING_DIRECTORY=本目录）都生效。
+[source.crates-io]
+replace-with = "rsproxy"
+
+[source.rsproxy]
+registry = "sparse+https://rsproxy.cn/index/"

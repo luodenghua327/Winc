@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "213b5b77-e88b-4b85-aecd-b6865934a29b",
+    "createdAt": "2026-12-04T21:06:36.275Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p1_t13_lncol_after_8x.png",
+      "sha256": "a4e8e90915e1cf78c517f37f4369e9450cc51b253c6380f96441153e6c25e10b"
+    },
+    "requirements": {
+      "text": "This is an 8x-upscaled crop of a code editor status bar cursor position indicator (line:column format like \"31:1\"). Transcribe the EXACT text — every digit and colon. The text is light-on-dark, small monospace font. Compare carefully: does it start with \"3\" or \"31\"?",
+      "sha256": "c879492edfc064913f4eefe53d14437e957c9954a17ed12f28686a3463aad602"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 800,
+      "height": 400
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "3:1",
+        "visual_evidence": "左侧显示的白色像素化文本，内容为数字3、冒号和数字1，呈现为代码编辑器中的行号:列号格式。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示静态文本信息，如状态栏中的坐标指示。"
+          },
+          {
+            "name": "Badge",
+            "confidence": 0.6,
+            "reason": "如果该文本作为状态指示器的一部分，可能使用Badge组件进行样式化。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "L",
+        "visual_evidence": "右侧显示的白色像素化大写字母L，通常代表Ln（行）或某种状态指示。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示单个字符的状态标识或缩写。"
+          },
+          {
+            "name": "Image",
+            "confidence": 0.4,
+            "reason": "如果该字符是图标字体或位图而非文本，则可能是Image组件。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "图像显示为深色背景上的浅色文本，具有明显的像素化特征，表明这是屏幕截图的放大视图。",
+      "内容布局为水平排列，符合状态栏（Status Bar）的典型特征。"
+    ],
+    "uncertainties": [
+      "由于图像分辨率极低且像素化严重，无法完全排除右侧字符是图标而非字母'L'的可能性。",
+      "无法确定具体的字体样式和精确的颜色值。"
+    ]
+  }
+}

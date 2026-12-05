@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "67224296-8e9a-46e0-83f4-f656c6929ea2",
+    "createdAt": "2026-12-04T11:11:25.386Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/m4_panel_fixed.jpeg",
+      "sha256": "0a154bac3d2aec21b8c78be6e4675b3818dd41cd3f13dc1b50c3d81bd4310cf2"
+    },
+    "requirements": {
+      "text": "HarmonyOS PC 桌面截图。检查标题 'label' 的应用窗口：1) 右侧是否有灰底测试面板，包含标题 'Winc P0 Spike'、统计行（C ABI 版本/渲染线程/帧计数/触摸事件/鼠标事件，请读出具体数字和状态）、三个按钮（开始渲染/暂停渲染/重置统计）；2) 渐变渲染区是否只在左侧、未覆盖面板；3) 顶部红色横幅 M4B-VERIFY-20261204 是否存在。请逐项回答并转述面板上的所有文本内容。",
+      "sha256": "18b6182a4278625e493f5a3a6d3352f6b7aa94024ead363ff6126715cbf19436"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "应用窗口",
+        "visual_evidence": "标题为 'label' 的窗口，包含顶部红色横幅 'M4B-VERIFY-20261204'。",
+        "component_candidates": [
+          {
+            "name": "Window",
+            "confidence": 0.95,
+            "reason": "作为应用的主容器，承载所有子组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "顶部红色横幅",
+        "visual_evidence": "窗口顶部显示的红色文本 'M4B-VERIFY-20261204'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.9,
+            "reason": "用于显示静态文本信息。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "渐变渲染区",
+        "visual_evidence": "窗口左侧占据大部分面积的彩色网格渐变区域。",
+        "component_candidates": [
+          {
+            "name": "Canvas",
+            "confidence": 0.9,
+            "reason": "用于绘制复杂的自定义图形、网格和渐变效果。"
+          },
+          {
+            "name": "XComponent",
+            "confidence": 0.85,
+            "reason": "常用于高性能渲染或集成原生渲染引擎。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "右侧灰底测试面板",
+        "visual_evidence": "窗口右侧的灰色背景区域，包含标题 'Winc P0 Spike'、统计数据和按钮。",
+        "component_candidates": [
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "用于垂直排列面板内的标题、文本和按钮。"
+          },
+          {
+            "name": "Stack",
+            "confidence": 0.8,
+            "reason": "可能用于将面板内容叠加在背景之上。"
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "面板标题",
+        "visual_evidence": "面板顶部的粗体文本 'Winc P0 Spike'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "显示标题文本。"
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "统计信息文本",
+        "visual_evidence": "显示 'C ABI 版本: 1', '渲染线程: 运行中', '帧计数: 1362', '触摸事件: 0', '鼠标事件: 0' 的多行文本。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示具体的统计数值和状态描述。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.9,
+            "reason": "用于垂直排列多行统计信息。"
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "开始渲染按钮",
+        "visual_evidence": "蓝色的按钮，文本为 '开始渲染'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的可点击操作按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-8",
+        "name": "暂停渲染按钮",
+        "visual_evidence": "蓝色的按钮，文本为 '暂停渲染'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的可点击操作按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-9",
+        "name": "重置统计按钮",
+        "visual_evidence": "灰色的按钮，文本为 '重置统计'。",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.95,
+            "reason": "标准的可点击操作按钮，样式可能为次级按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-10",
+        "name": "底部说明文本",
+        "visual_evidence": "按钮下方的小字 '渲染控制只暂停画面更新，surface 生命周期仍由系统管理。'。",
+        "component_candidates": [
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "用于显示辅助说明性文本。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面布局清晰，左侧为渲染展示区，右侧为控制面板。",
+      "右侧面板背景色与窗口默认背景色不同，呈现灰色调。",
+      "顶部红色横幅非常醒目，可能用于测试或版本标识。"
+    ],
+    "uncertainties": []
+  }
+}
