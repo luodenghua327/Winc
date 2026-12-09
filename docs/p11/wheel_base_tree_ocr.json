@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "2b9b6dd1-17be-48af-94db-bb99f92a2149",
+    "createdAt": "2026-12-05T20:14:40.648Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/wheel_base_tree.png",
+      "sha256": "dc1006f28fce21ac4d8611323fe1882ce862fa35c3b283bf4e2aedc318522171"
+    },
+    "requirements": {
+      "text": "Crop of a dark-theme file-tree panel from a code editor, 600x700 px. This is the region screen-x 515..1115, screen-y 400..1100 (image y + 400 = screen y). List EVERY visible row top to bottom in format: \"sy=<screen y of row center> | <indent 0/1/2> | <exact name> | file-or-folder | highlighted(yes/no)\". Also state which row (if any) has a hover/selection highlight band and its band's screen-y range. Be precise with y coordinates.",
+      "sha256": "c368d3954094e49485f8a0b41380f036b422738edb4ff7267bb1ac383a046d63"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 600,
+      "height": 700
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Workspace Selector",
+        "visual_evidence": "Top-left element showing 'P1' in a blue box followed by 'p1_ws_500' and a dropdown arrow.",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "The visual pattern of a label with a dropdown arrow is characteristic of a Select component used for choosing workspaces or projects."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Toolbar Actions",
+        "visual_evidence": "Row of icons in the top-right corner (New File, New Folder, Refresh, etc.).",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.95,
+            "reason": "A horizontal layout container is required to align these action icons."
+          },
+          {
+            "name": "IconButton",
+            "confidence": 0.9,
+            "reason": "The individual icons function as buttons for specific actions."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Folder L1",
+        "visual_evidence": "Collapsible tree item labeled 'L1' with a folder icon and a chevron indicating it is expanded.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Standard container for items within a list or tree structure."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.85,
+            "reason": "Used to layout the chevron, icon, and text horizontally."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Folder L2",
+        "visual_evidence": "Nested folder item labeled 'L2', highlighted with a blue background indicating selection.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable node in the tree."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "File List",
+        "visual_evidence": "Vertical list of text files (e.g., file_017.txt, file_018.txt) indented under folder L2.",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.95,
+            "reason": "The primary component for displaying a scrollable collection of homogeneous data items."
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Each file entry acts as an individual item within the list."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Used to display the file names."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI follows a dark theme typical of IDEs or code editors.",
+      "The structure is a hierarchical file tree, likely implemented using a Tree or nested List component.",
+      "Visual states include 'Selected' (Folder L2 with blue background) and 'Hovered' (file_018.txt with lighter grey background)."
+    ],
+    "uncertainties": []
+  }
+}

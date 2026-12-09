@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "8bf03214-fe1f-42f5-886f-58077a22eeb5",
+    "createdAt": "2026-12-05T19:57:50.327Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/tree_crop.png",
+      "sha256": "042e232a075797a665e58bf07597ff29230b24684436639c65c1b8e898daa736"
+    },
+    "requirements": {
+      "text": "This is a cropped and upscaled file-tree panel from a dark-theme editor. Read it line by line from top to bottom. For EACH visible row output: the row's vertical center in ORIGINAL crop pixels (the crop is 585 wide x 1320 tall; the image you see is 2.5x scaled, so divide y by 2.5), and the exact text (folder/file name). Output as a plain list like \"y=123: file_012.txt\". Do not skip rows. Also note any row that has a highlight/background.",
+      "sha256": "ee443261045e53149186a210b2e28f0ebc8b58669dd0cacc41e3015e60d3d63d"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1462,
+      "height": 3300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Workspace Selector",
+        "visual_evidence": "Top left area showing 'P1' badge and 'p1_ws_500' text with a dropdown arrow.",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "The combination of a label, a value, and a dropdown arrow is characteristic of a Select component used for workspace or project switching."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Toolbar Actions",
+        "visual_evidence": "Row of icons at the top right including New File, New Folder, Refresh, Collapse All, and Split View.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.95,
+            "reason": "A horizontal layout container is required to align these action icons."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "Each icon is likely an Image component or a Button containing an Image."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "File Tree List",
+        "visual_evidence": "The main scrollable area displaying a hierarchical list of folders (L1) and files (file_007.txt to file_029.txt) with indentation and file icons.",
+        "component_candidates": [
+          {
+            "name": "Tree",
+            "confidence": 0.95,
+            "reason": "The visual structure clearly represents a hierarchical file system with expandable/collapsible nodes, which is the primary use case for the Tree component."
+          },
+          {
+            "name": "List",
+            "confidence": 0.8,
+            "reason": "Alternatively, this could be implemented as a List with custom row items handling the indentation logic manually."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "File Item Row",
+        "visual_evidence": "Individual rows like 'file_015.txt' showing a file icon, text label, and a highlighted background state.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "If using a List or Tree, each row corresponds to a ListItem component."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.85,
+            "reason": "The internal layout of the row (Icon + Text) is a horizontal Row."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Breadcrumb Navigation",
+        "visual_evidence": "Bottom bar displaying the path 'p1_ws_500 > L1 > file_038.txt'.",
+        "component_candidates": [
+          {
+            "name": "Breadcrumb",
+            "confidence": 0.95,
+            "reason": "This is the standard UI pattern for displaying the current navigation path hierarchy."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Outline Toggle",
+        "visual_evidence": "Bottom section labeled '> 大纲' (Outline) with an expand arrow.",
+        "component_candidates": [
+          {
+            "name": "Collapse",
+            "confidence": 0.9,
+            "reason": "The arrow and label suggest a collapsible panel, fitting the Collapse component."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface uses a dark theme with high contrast text.",
+      "The layout follows a standard IDE sidebar pattern: Header (Workspace + Actions) -> Content (File Tree) -> Footer (Breadcrumbs/Outline)."
+    ],
+    "uncertainties": []
+  }
+}

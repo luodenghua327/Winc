@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "a800d635-ffa5-4f85-bfbc-f2b8d06ebe41",
+    "createdAt": "2026-12-05T20:59:49.132Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/reset_tree.png",
+      "sha256": "8aa1de52bfe9b03f92cf71f0265fca826e764006247af047f5a064dcb81fa985"
+    },
+    "requirements": {
+      "text": "Full crop of a dark-theme file-tree panel (600x700, screen x 515-1115, y 400-1100). Read EVERY visible row top to bottom. For each row give: screen-y of the row center, EXACT name (L1/L2/L3 folder or file_NNN.txt — read digits carefully), folder-icon or document-icon, and indent level (0=leftmost, 1=one step in, 2=two steps in). Format: \"sy=<y> | <name> | folder|doc | indent=<0/1/2>\". List ALL rows, do not skip any.",
+      "sha256": "169d7f8af13dc0150047a9564d6d01bb12b35abf4e4c8021b2754ddc5dd810cf"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 600,
+      "height": 700
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Workspace Selector",
+        "visual_evidence": "Top-left area showing 'P1' in a blue box and 'p1_ws_500' with a dropdown arrow.",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "The visual pattern of a label with a dropdown arrow is characteristic of a Select component used for choosing workspaces or projects."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Toolbar",
+        "visual_evidence": "Row of icons (Add, Refresh, etc.) to the right of the workspace selector.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.95,
+            "reason": "A horizontal layout container is required to align these action icons."
+          },
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "The icons represent clickable actions, typically implemented as IconButtons."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "File Tree List",
+        "visual_evidence": "The main content area displaying a hierarchical list of folders (L1, L2, L3) and files (file_000.txt to file_009.txt) with indentation and expand/collapse arrows.",
+        "component_candidates": [
+          {
+            "name": "Tree",
+            "confidence": 0.95,
+            "reason": "The structure is a classic tree view with parent nodes (folders) and child nodes (files/folders), supporting expansion and indentation."
+          },
+          {
+            "name": "List",
+            "confidence": 0.8,
+            "reason": "The items are arranged vertically in a scrollable list format, which is the underlying mechanism for a Tree component."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Tree Item (Folder)",
+        "visual_evidence": "Rows labeled 'L1', 'L2', 'L3' featuring folder icons and chevron indicators for expanding/collapsing.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Each row in the tree acts as an item within the list/tree structure."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "The internal layout of a tree item (icon + text + arrow) is typically a Row."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Tree Item (File)",
+        "visual_evidence": "Rows labeled 'file_000.txt' through 'file_009.txt' featuring document icons.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Files are leaf nodes in the tree structure, rendered as list items."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Icons",
+        "visual_evidence": "Various graphical symbols including folder icons, document icons, and action icons (plus, refresh).",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.95,
+            "reason": "In ArkUI, static icons are typically rendered using the Image component with resource references."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface uses a dark theme with high contrast text.",
+      "The layout demonstrates a nested hierarchy using indentation to show parent-child relationships between folders and files.",
+      "The 'L2' item is highlighted, indicating a selected state."
+    ],
+    "uncertainties": []
+  }
+}

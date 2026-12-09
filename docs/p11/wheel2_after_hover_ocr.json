@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "98df6f4c-3d5b-4be3-81f2-cd0c728454f8",
+    "createdAt": "2026-12-05T20:34:27.906Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/wheel2_after_hover.png",
+      "sha256": "65a338c9dc4469804b04345da3e4985d7a642a021346cee85b3f1a88f3a5f5d6"
+    },
+    "requirements": {
+      "text": "Upscaled 3x crop (1350x300) of ONE file-tree row with a gray hover highlight band, from a dark-theme editor. The band's screen-y center is 700. Read the EXACT file or folder name shown in the highlighted row, including any 2-3 digit number. Also list any other row names visible at top/bottom edges. Format: \"hover row: <name> | other visible: <comma-separated names>\".",
+      "sha256": "16f8f2afabe94391069e5c9eee9c50af2da5f51cedf71d765d24a190c4472b64"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1350,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "file_007.txt",
+        "visual_evidence": "Top row displaying a document icon and the text 'file_007.txt' on a dark background.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single selectable item within a vertical list, typical for file explorers."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "A horizontal layout container holding the icon and text side-by-side."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "file_008.txt",
+        "visual_evidence": "Bottom row displaying a document icon and the text 'file_008.txt' on a slightly lighter background, indicating a hover or selection state.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single selectable item within a vertical list, typical for file explorers."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "A horizontal layout container holding the icon and text side-by-side."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Document Icon",
+        "visual_evidence": "Small icon to the left of the text in both rows, resembling a sheet of paper.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.95,
+            "reason": "Used to display the static icon graphic."
+          },
+          {
+            "name": "SymbolGlyph",
+            "confidence": 0.8,
+            "reason": "If using a standard icon library, this would be the component for system symbols."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI represents a file list or directory tree view.",
+      "The design uses a dark theme with high contrast text.",
+      "The bottom item ('file_008.txt') has a distinct background color compared to the top item, suggesting a hover or active state."
+    ],
+    "uncertainties": []
+  }
+}

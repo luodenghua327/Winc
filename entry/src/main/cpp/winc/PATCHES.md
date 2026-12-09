@@ -126,3 +126,16 @@ ArkTS picker 正常返回，Rinux 侧无任何反应。改为「轮询只读、�
 | 文件 | 改动 | 原因 |
 | --- | --- | --- |
 | winc-app/src/app/workspace/watch.rs | `poll_rereads` 的 `DiskBack::Checked` 分支：`metadata.is_none() && doc.is_dirty() && doc.deleted_on_disk()` 时经 `deleted_told.insert(id)` 去重后发 `NoticeKind::Warning`（消息与 `auto_save` 相同：`workspace-deleted-on-disk-key`/`workspace-deleted-on-disk`）；`metadata.is_some()` 时 `deleted_told.remove(&id)`（文件恢复后再次删除可重新提示） | 把删除提示从自动保存路径移到监视器磁盘核对路径：无论 auto_save 配置如何都提示一次；与 `auto_save` 共用 `deleted_told` 去重集合；`doc` 借用在 `self.notify` 前结束（NLL），无借用冲突 |
+
+## P1.1 缺陷修复（2026-12-06）：鼠标滚轮一格 ≈ 3 行
+
+真机验收后用户报告滚轮“一滚就飞”。根因：ArkUI 轴事件在鼠标滚轮下以角度上报，真机实测每格
+45°（`OH_ArkUI_AxisEvent_GetScrollStep` 亦返回 45），而 C++ 桥（xcomp.cpp）原先把它当作
+LineDelta 的“格数”直接下发；winc 在本移植的 ohos 分支上沿用 `WHEEL_NOTCH = 120`（1 个
+LineDelta 格 = 120 逻辑像素），于是每格实际滚动 45 × 120 = 5400 像素。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/app/scroll/wheel.rs | `WHEEL_LINES` 的 cfg 增加 `target_env = "ohos"`；`WHEEL_NOTCH` 的 cfg 排除 ohos；`wheel_step()` 的“按行”分支与取反分支都加入 `target_env = "ohos"`，使 ohos 与 macOS 一样“一格 = 3 行” | C++ 桥已把 45° 归一化为 1 个 LineDelta 格（见 xcomp.cpp OnAxisEventCB）；此处按桌面编辑器取 3 行。仅 ohos 生效，其他平台零行为变化 |
+
+注：方向与手势判定沿用上游逻辑；触摸（手指）滚动走 `inject_touch` 独立路径，不经本分支，行为不变。

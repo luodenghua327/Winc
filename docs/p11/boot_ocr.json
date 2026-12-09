@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "417cf1e3-98a9-43ed-843e-4c0abe57bacf",
+    "createdAt": "2026-12-05T18:54:24.939Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/boot.jpeg",
+      "sha256": "9248951f5395e0ae15b2ca0ccc9b100742751a5317fe36d72d93c1cbfb0cd8f0"
+    },
+    "requirements": {
+      "text": "这是一个代码编辑器（Winc）界面截图。请识别左侧文件树面板：列出可见的文件/文件夹名称及其大致像素坐标（中心点 x,y，基于 3120x2080 整屏）。特别关注文件树行的纵向排列顺序和是否存在鼠标悬停高亮（灰色高亮行）。同时说明编辑器主区域是否已打开文件。请给出可点击树行的坐标。",
+      "sha256": "4214c83a5957b6eb3133080fafa0bde5901696d12731dfaeed2b51e2b8bf9814"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3120,
+      "height": 2080
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "文件树列表项",
+        "visual_evidence": "左侧面板中垂直排列的文本列表，包含 'file_000.txt' 到 'file_021.txt' 等文件名，每行左侧有文件图标，呈现典型的树状目录结构。",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.9,
+            "reason": "ArkUI 中用于展示垂直滚动列表的标准组件，适合展示大量文件条目。"
+          },
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "List 组件的子项，用于包裹单个文件行的内容。"
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "用于在 ListItem 内部水平排列文件图标和文件名文本。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "代码编辑区域",
+        "visual_evidence": "右侧占据主要空间的深色区域，显示行号（1-7）和代码文本内容（'p1 workspace test file...'），顶部有 'file_038.txt' 标签页。",
+        "component_candidates": [
+          {
+            "name": "TextArea",
+            "confidence": 0.85,
+            "reason": "用于显示和编辑多行文本内容，支持行号显示和语法高亮（虽然高亮不明显，但结构符合）。"
+          },
+          {
+            "name": "Text",
+            "confidence": 0.7,
+            "reason": "如果编辑器是自定义渲染的，可能由多个 Text 组件或 Canvas 绘制而成，但在 ArkUI 中 TextArea 是更直接的对应组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "顶部标签页栏",
+        "visual_evidence": "编辑区域上方显示 'untitled', 'file_000.txt', 'file_038.txt' 的横向排列标签，其中 'file_038.txt' 处于选中高亮状态。",
+        "component_candidates": [
+          {
+            "name": "Tabs",
+            "confidence": 0.9,
+            "reason": "ArkUI 中用于实现多标签页切换的标准组件，包含 TabBar 和 TabContent。"
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "用于横向排列各个标签页按钮。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "文件夹节点",
+        "visual_evidence": "左侧树状列表中可见 'L1' 和 'L2' 文件夹，带有展开/折叠箭头图标。",
+        "component_candidates": [
+          {
+            "name": "TreeNode",
+            "confidence": 0.85,
+            "reason": "专门用于构建树形结构数据的组件，支持展开和折叠子节点。"
+          },
+          {
+            "name": "Column",
+            "confidence": 0.7,
+            "reason": "可以通过嵌套 Column 和条件渲染来手动实现树形结构。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面采用典型的 IDE 布局，左侧为资源管理器（文件树），右侧为编辑器主区域。",
+      "整体配色为深色模式（Dark Mode）。",
+      "窗口标题栏显示应用名称为 'label'。"
+    ],
+    "uncertainties": [
+      "无法确定代码编辑区域是否使用了第三方富文本组件还是原生 TextArea 的深度定制。",
+      "无法确定文件树是否使用了专门的 Tree 组件还是通过 List 组件配合数据递归渲染实现。"
+    ]
+  }
+}

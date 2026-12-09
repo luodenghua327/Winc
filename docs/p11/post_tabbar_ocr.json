@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "7d2f1130-4710-4fca-bd23-ee50cf4d1516",
+    "createdAt": "2026-12-05T20:02:57.401Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/post_tabbar.png",
+      "sha256": "730f4dadb12f6e89b1831e181451083969e4da2b925a3950679104b5e5bdd4ff"
+    },
+    "requirements": {
+      "text": "This is the tab bar of a dark-theme editor, upscaled. List every tab left-to-right with its exact text, and say which tab is currently active (highlighted). Also read any other visible text in this strip.",
+      "sha256": "6aaeb116208f6a082b23936efbbfdecb19a84168238cf1d8c1467bb6c60a9487"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3000,
+      "height": 320
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Tab Bar",
+        "visual_evidence": "Horizontal strip at the top containing multiple file tabs ('untitled', 'file_000.txt', 'file_038.txt', 'file_007.txt') and a '+' button.",
+        "component_candidates": [
+          {
+            "name": "Tabs",
+            "confidence": 0.95,
+            "reason": "The layout represents a standard tabbed interface for switching between open files."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Tab Item (Active)",
+        "visual_evidence": "The tab labeled 'file_007.txt' has a distinct blue background highlight, indicating it is the currently selected tab.",
+        "component_candidates": [
+          {
+            "name": "TabContent",
+            "confidence": 0.9,
+            "reason": "Represents the content container for the active tab."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Tab Item (Inactive)",
+        "visual_evidence": "Tabs labeled 'untitled', 'file_000.txt', and 'file_038.txt' appear with a dark background and a dot indicator, signifying unsaved changes.",
+        "component_candidates": [
+          {
+            "name": "TabContent",
+            "confidence": 0.9,
+            "reason": "Represents the content container for inactive tabs."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Close Button",
+        "visual_evidence": "A small 'x' icon is visible on the right side of the active tab 'file_007.txt'.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.85,
+            "reason": "Standard icon button used to close the specific tab."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Add Tab Button",
+        "visual_evidence": "A '+' icon is located to the right of the last tab.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.9,
+            "reason": "Standard icon button used to create a new tab."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Window Controls",
+        "visual_evidence": "Minimize, Maximize/Restore, and Close icons are visible in the top-right corner.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.8,
+            "reason": "Standard window management controls."
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "Code Editor Area",
+        "visual_evidence": "The main area below the tabs displays line numbers (1, 2, 3) and text content ('p1 workspace test file...', 'lorem ipsum...').",
+        "component_candidates": [
+          {
+            "name": "TextArea",
+            "confidence": 0.85,
+            "reason": "Multi-line text input component suitable for code editing."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.7,
+            "reason": "Could be a read-only text display, though the context implies editing."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface follows a dark theme design pattern.",
+      "The layout mimics a standard code editor or IDE structure with a tab bar on top and an editing canvas below."
+    ],
+    "uncertainties": []
+  }
+}

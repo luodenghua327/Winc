@@ -230,16 +230,35 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
 // 鼠标 / 滚轮 / 触摸
 // ---------------------------------------------------------------------------
 
+/*
+ * 滚轮换算（P1.1 缺陷修复）：ArkUI 轴事件在鼠标滚轮下以“度”为单位上报
+ * （OH_ArkUI_AxisEvent_GetVerticalAxisValue 文档：鼠标滚轮为单次滚动的角增量），
+ * 真机实测每格 45°、`GetScrollStep()` 亦为 45（2026-12-06 实测日志与截图证据见 docs/p11/）。
+ * winc 侧把 LineDelta 的 1.0 当作一格处理（本移植已让 ohos 采用与 macOS 相同的
+ * “每格 3 行”，见 winc-app 的 wheel_step），因此这里把 45° 归一化为 1 格。
+ * 用 GetScrollStep 动态取“每格角度”（随系统滚动行数设置变化），缺失时回退 45。
+ * 单事件夹到 ±3 格，防止异常大值一次滚飞；亚格增量按小数下发，触控板仍平滑。
+ */
+constexpr double AXIS_DEGREES_PER_NOTCH = 45.0;
+constexpr double AXIS_NOTCH_CLAMP = 3.0;
+
 void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
 {
     OH_NativeXComponent_MouseEvent event;
     if (OH_NativeXComponent_GetMouseEvent(component, window, &event) != 0) {
         return;
     }
-    // 鼠标事件坐标单位为 vp：× scale 换物理像素（winc 侧按物理像素消费）
-    const double scale = g_scale.load(std::memory_order_relaxed);
-    const double x = static_cast<double>(event.x) * scale;
-    const double y = static_cast<double>(event.y) * scale;
+    /*
+     * 坐标单位（P1.1 修复）：OH_NativeXComponent 的鼠标事件 x/y 在 PC 2in1 上是
+     * “组件相对物理像素”，与触摸事件同一坐标系（真机实测：屏幕点 X 对应
+     * event.x = X - XComponent 左缘）。winc 侧统一按 renderer.scale()
+     * （= display.densityPixels = 1.9）把物理像素换算成逻辑像素，因此这里
+     * 必须与触摸路径一样原样下发，不能再乘 scale——此前多乘了一次 1.9，导致
+     * 悬停命中比指针低约 6~7 行（点击走触摸路径未受影响，这是“点击准、悬停偏”
+     * 的根因）。
+     */
+    const double x = static_cast<double>(event.x);
+    const double y = static_cast<double>(event.y);
     const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
 
     switch (event.action) {
@@ -252,9 +271,17 @@ void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
                         pressed ? "press" : "release", static_cast<int>(event.button), x, y);
             break;
         }
-        case OH_NATIVEXCOMPONENT_MOUSE_MOVE:
+        case OH_NATIVEXCOMPONENT_MOUSE_MOVE: {
+            // 限流日志：确认悬停移动持续送达且坐标与点击一致（前 10 条 + 之后每 60 条）
+            static std::atomic<uint64_t> s_moveCount{0};
+            const uint64_t n = s_moveCount.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (n <= 10 || n % 60 == 0) {
+                OH_LOG_INFO(LOG_APP, "mouse move #%{public}llu (%{public}.1f,%{public}.1f)",
+                            static_cast<unsigned long long>(n), x, y);
+            }
             winc_ohos_cursor_moved(x, y, mods);
             break;
+        }
         default:
             break;
     }
@@ -274,11 +301,25 @@ void OnAxisEventCB(OH_NativeXComponent *component, ArkUI_UIInputEvent *event, Ar
         return;
     }
     const double vertical = OH_ArkUI_AxisEvent_GetVerticalAxisValue(event);
-    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f", vertical);
     if (vertical == 0.0) {
         return; // 横向滚轮 P1 不消费
     }
-    winc_ohos_mouse_wheel(vertical, g_modifiers.load(std::memory_order_relaxed));
+    // 每格角度：随系统滚动行数设置上报；缺失时按真机实测的 45°
+    double perNotch = static_cast<double>(OH_ArkUI_AxisEvent_GetScrollStep(event));
+    if (perNotch <= 0.0) {
+        perNotch = AXIS_DEGREES_PER_NOTCH;
+    }
+    double notches = vertical / perNotch;
+    if (notches > AXIS_NOTCH_CLAMP) {
+        notches = AXIS_NOTCH_CLAMP;
+    } else if (notches < -AXIS_NOTCH_CLAMP) {
+        notches = -AXIS_NOTCH_CLAMP;
+    }
+    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f perNotch=%{public}f notches=%{public}f",
+                vertical, perNotch, notches);
+    if (notches != 0.0) {
+        winc_ohos_mouse_wheel(notches, g_modifiers.load(std::memory_order_relaxed));
+    }
 }
 
 void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)

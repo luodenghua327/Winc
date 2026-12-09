@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "a8209c10-82ae-4903-a6b8-50c9a95c6bd7",
+    "createdAt": "2026-12-05T20:37:05.610Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/wheel2_after_top.png",
+      "sha256": "3a4096ad3b9224b0ee456bff668983d05667bcdd5edae92ede6a176acc80b166"
+    },
+    "requirements": {
+      "text": "Upscaled 3x crop (1350x300) of the TOP of a dark-theme file-tree panel (screen y 450..550). List every visible row top to bottom with EXACT names (folders like L1/L2, files like file_NNN.txt — read digits carefully, e.g. distinguish file_021 from file_001). Format one line per row: \"name: <exact> | type: file/folder | indent: 0/1/2\".",
+      "sha256": "9170fa8af0cfec788b65235caab6e7b5efc75faa52e870330dc4a1dc7efad30f"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1350,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "Workspace Selector",
+        "visual_evidence": "Text 'p1_ws_500' followed by a downward chevron icon, indicating a dropdown selection mechanism.",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "The combination of text and a dropdown arrow is the standard visual representation of a Select component for choosing between options."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Action Toolbar",
+        "visual_evidence": "A horizontal row of icons including 'New File', 'New Folder', 'Refresh', and 'Collapse All' located in the top right.",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.95,
+            "reason": "The icons are arranged horizontally with even spacing, which is the primary function of a Row layout container."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.8,
+            "reason": "Each individual icon (glyph) is best represented as an Image component in ArkUI."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Tree Item 'L1'",
+        "visual_evidence": "A row containing a folder icon and the text 'L1', indented relative to the header.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.85,
+            "reason": "In a file tree structure, each row representing a file or folder is typically implemented as a ListItem within a List or Tree component."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "The internal layout of the item consists of an icon and text aligned horizontally."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI represents a file explorer or project panel with a dark theme.",
+      "The layout follows a standard header (controls) and content (tree list) structure."
+    ],
+    "uncertainties": []
+  }
+}

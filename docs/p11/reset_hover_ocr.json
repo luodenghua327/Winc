@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "5e9cb42a-4f1b-47f6-9675-874cdc0cae6a",
+    "createdAt": "2026-12-05T21:01:42.024Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/reset_hover.png",
+      "sha256": "85665519c649ca5e63e43ef0be3f436275f11032cc570137cc1b92d547d07770"
+    },
+    "requirements": {
+      "text": "Upscaled 3x crop (1350x300) centered on the hover band (screen y ~700) of a dark-theme file tree. Three rows may be partially visible. Read the EXACT name of the row with the lighter gray hover-highlight band (digits matter: file_002 vs file_003), plus any rows above/below it. Format: \"hover: <exact name> | above: <name or none> | below: <name or none>\".",
+      "sha256": "049cae1fc8eb452ef43db2ca80094342b2326b45b2c00f6fce6922627c642bd9"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1350,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "file_000.txt",
+        "visual_evidence": "Top row text with file icon",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable item in a vertical list, typically containing an icon and text."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Horizontal layout container for the icon and text elements."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "file_001.txt",
+        "visual_evidence": "Middle row text with file icon",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable item in a vertical list, typically containing an icon and text."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Horizontal layout container for the icon and text elements."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "file_002.txt",
+        "visual_evidence": "Bottom row text with file icon, partially cut off",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable item in a vertical list, typically containing an icon and text."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Horizontal layout container for the icon and text elements."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI displays a vertical list of files with a dark theme.",
+      "Each item consists of a document icon on the left and a filename on the right."
+    ],
+    "uncertainties": []
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "81454a89-ddbd-4540-a520-41e313dcc679",
+    "createdAt": "2026-12-05T20:02:58.417Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/post_statusbar.png",
+      "sha256": "9000b1ee784a3eac9fc9cb67c53b58ee81941fe72e1aaa025190f5d706150483"
+    },
+    "requirements": {
+      "text": "This is the bottom status bar of a dark-theme editor, upscaled. Read all text left-to-right exactly, including any breadcrumb path (like p1_ws_500 > L1 > file.txt) and cursor position/encoding info.",
+      "sha256": "5382b55ae3a7131161b468210a10b969fe7cf93d5811b1a80251fb670284f6e9"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 3090,
+      "height": 120
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "文件路径面包屑导航",
+        "visual_evidence": "左侧显示 'p1_ws_500 > L1 > file_007.txt'，使用 '>' 符号分隔层级，表示当前文件的路径结构。",
+        "component_candidates": [
+          {
+            "name": "Breadcrumb",
+            "confidence": 0.95,
+            "reason": "该组件专门用于展示层级导航路径，与截图中的视觉结构和语义完全一致。"
+          },
+          {
+            "name": "Row",
+            "confidence": 0.6,
+            "reason": "可以使用水平布局容器配合文本组件手动实现类似效果，但语义化程度不如 Breadcrumb。"
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "状态信息栏",
+        "visual_evidence": "右侧显示 '1:1', 'LF', 'UTF-8', '空格: 4', 'Plain Text' 等文本信息，用于展示光标位置、换行符、编码、缩进和文件类型。",
+        "component_candidates": [
+          {
+            "name": "Row",
+            "confidence": 0.9,
+            "reason": "这些状态信息通常水平排列，使用 Row 容器配合 Text 组件是构建此类状态栏的标准方式。"
+          },
+          {
+            "name": "StatusBar",
+            "confidence": 0.7,
+            "reason": "虽然 ArkUI 没有直接名为 StatusBar 的通用组件，但在应用架构中，这部分通常对应于窗口底部的状态区域。"
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "锁定图标",
+        "visual_evidence": "右侧文本信息旁有一个闭合的挂锁图标，通常表示文件只读或锁定状态。",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "在 ArkUI 中，自定义图标通常通过 Image 组件加载资源文件来显示。"
+          },
+          {
+            "name": "Icon",
+            "confidence": 0.8,
+            "reason": "如果使用的是系统内置图标库或自定义字体图标，可能会使用 Icon 组件。"
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "设置图标",
+        "visual_evidence": "最右侧有一个齿轮形状的图标，通常代表设置或配置功能。",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "同锁定图标，通常使用 Image 组件展示。"
+          },
+          {
+            "name": "Button",
+            "confidence": 0.7,
+            "reason": "该图标明显具有交互性，可能被包裹在 Button 组件中以响应点击事件。"
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "界面采用深色主题（Dark Theme），背景为深灰/黑色，文字为浅色。",
+      "整体布局为典型的底部状态栏（Status Bar），左侧显示路径，右侧显示详细状态和操作入口。"
+    ],
+    "uncertainties": []
+  }
+}

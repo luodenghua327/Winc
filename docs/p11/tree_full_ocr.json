@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "8ab0ff47-622a-4725-a088-c4ac61269dfa",
+    "createdAt": "2026-12-05T20:09:41.780Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/tree_full.png",
+      "sha256": "0eea33bf2eba7c57239ecb2989fd4b16f0e1d8bc3ea176f091d1d400909d9dbc"
+    },
+    "requirements": {
+      "text": "Full file-tree panel of a dark editor, upscaled 3x. The original crop region is 585 wide x 1230 tall (image y = original y x 3). Read EVERY row top to bottom. For each row give: original-crop y of the row's vertical center (divide the y you see by 3), the exact name, its indent level (0/1/2), and state (expanded arrow/collapsed arrow/file). Format strictly as one line per row: \"y=<center> | <indent> | <name> | <state>\". Include any highlighted row. Do not summarize, list every visible row.",
+      "sha256": "07465c34700ea00a2023fd5b3b53fb40786b56983a45c9b31a1e2de27a387b1b"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1755,
+      "height": 3690
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "File Tree List",
+        "visual_evidence": "A vertical list of items showing a hierarchical structure with folders (L1, L2) and files (file_017.txt to file_037.txt). The items have indentation indicating nesting levels, and folders have expand/collapse arrows.",
+        "component_candidates": [
+          {
+            "name": "Tree",
+            "confidence": 0.95,
+            "reason": "The visual structure is a classic hierarchical tree view with parent nodes (folders) and leaf nodes (files), supporting expansion and indentation."
+          },
+          {
+            "name": "List",
+            "confidence": 0.8,
+            "reason": "The content is a scrollable list of items, which can be implemented using a List component with custom item templates to handle indentation and hierarchy."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "Folder Item (L1, L2)",
+        "visual_evidence": "Items labeled 'L1' and 'L2' display a folder icon and a chevron/arrow indicating they can be expanded or collapsed.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "In a Tree or List component, each row is typically a ListItem. The folder logic (expand/collapse) is usually handled within the item's content or the Tree's group logic."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "File Item (file_017.txt...)",
+        "visual_evidence": "Items labeled with '.txt' extensions and a document icon, indented under the 'L2' folder.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a leaf node in the file tree, functioning as a selectable list item."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Breadcrumb Navigation",
+        "visual_evidence": "The text at the bottom 'p1_ws_500 > L1 > file_007.txt' shows the current path hierarchy.",
+        "component_candidates": [
+          {
+            "name": "Breadcrumb",
+            "confidence": 0.95,
+            "reason": "This is the standard UI pattern for displaying navigation paths, matching the visual appearance of text separated by chevrons."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Outline Toggle",
+        "visual_evidence": "The text '大纲' (Outline) with a right-pointing arrow at the bottom of the panel.",
+        "component_candidates": [
+          {
+            "name": "Button",
+            "confidence": 0.8,
+            "reason": "Acts as a toggle switch to show/hide the outline view."
+          },
+          {
+            "name": "Collapse",
+            "confidence": 0.7,
+            "reason": "Visually represents a collapsible section header."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface uses a dark theme.",
+      "The layout is a sidebar panel typical of IDEs or code editors.",
+      "There is a clear selection state indicated by a blue background on the 'L2' folder."
+    ],
+    "uncertainties": []
+  }
+}

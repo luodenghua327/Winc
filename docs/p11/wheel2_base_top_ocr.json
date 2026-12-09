@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "49e30300-dfa0-4fa5-8cb1-ae7f6d2bfa12",
+    "createdAt": "2026-12-05T20:37:04.755Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/wheel2_base_top.png",
+      "sha256": "3a4096ad3b9224b0ee456bff668983d05667bcdd5edae92ede6a176acc80b166"
+    },
+    "requirements": {
+      "text": "Upscaled 3x crop (1350x300) of the TOP of a dark-theme file-tree panel (screen y 450..550). List every visible row top to bottom with EXACT names (folders like L1/L2, files like file_NNN.txt — read digits carefully, e.g. distinguish file_021 from file_001). Format one line per row: \"name: <exact> | type: file/folder | indent: 0/1/2\".",
+      "sha256": "9170fa8af0cfec788b65235caab6e7b5efc75faa52e870330dc4a1dc7efad30f"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1350,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "p1_ws_500",
+        "visual_evidence": "Text 'p1_ws_500' displayed on the left side, accompanied by a downward arrow icon indicating a dropdown or selection menu.",
+        "component_candidates": [
+          {
+            "name": "Select",
+            "confidence": 0.9,
+            "reason": "The combination of text and a dropdown arrow is the standard visual representation of a Select component in ArkUI."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "New File Icon",
+        "visual_evidence": "An icon depicting a document with a plus sign, located in the top toolbar.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "In ArkUI, static icons are typically rendered using the Image component with a resource path."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "New Folder Icon",
+        "visual_evidence": "An icon depicting a folder with a plus sign, located in the top toolbar.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "In ArkUI, static icons are typically rendered using the Image component with a resource path."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "Refresh Icon",
+        "visual_evidence": "A circular arrow icon, representing a refresh action, located in the top toolbar.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "In ArkUI, static icons are typically rendered using the Image component with a resource path."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Collapse All Icon",
+        "visual_evidence": "An icon showing a rectangle with a minus sign, likely representing 'Collapse All', located in the top toolbar.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "In ArkUI, static icons are typically rendered using the Image component with a resource path."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "L1",
+        "visual_evidence": "Text 'L1' displayed with a folder icon to its left, indicating a directory item in a list.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.8,
+            "reason": "This item appears to be a row within a list or tree structure, which corresponds to the ListItem component in ArkUI."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The interface features a dark theme with a toolbar at the top containing action icons and a workspace selector, followed by a file tree list item."
+    ],
+    "uncertainties": []
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "a29246b9-dbf3-4ddd-aadc-d088af32109c",
+    "createdAt": "2026-12-05T20:05:28.815Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/ts1_treetop.png",
+      "sha256": "0bee0f1c1640e37f3e661fe50a3ccc6a2f543e18bdffdc914ea5b9c2effdbc5d"
+    },
+    "requirements": {
+      "text": "Cropped top of a file tree (dark theme), upscaled. List the visible rows top-to-bottom with exact names (e.g. L1, file_0NN.txt). Plain list only.",
+      "sha256": "928e06886388e6a335ac85367a3a97f4886c350f9abb1a594ec714515b6a87e2"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1755,
+      "height": 660
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "L1",
+        "visual_evidence": "Top-level folder item with a folder icon and text 'L1', accompanied by a downward arrow indicating it is expanded.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single row in a list or tree structure."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Layout container for the icon and text."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "L2",
+        "visual_evidence": "Second-level folder item with a folder icon and text 'L2', highlighted with a blue background indicating selection or focus.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selected row in the list."
+          },
+          {
+            "name": "ListItemGroup",
+            "confidence": 0.7,
+            "reason": "Could represent a group header if the structure is grouped, though it looks like a standard item."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "file_017.txt",
+        "visual_evidence": "File item with a document icon and text 'file_017.txt', indented under the L2 folder.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Standard list item representation for a file."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "file_018.txt",
+        "visual_evidence": "File item with a document icon and text 'file_018.txt', indented under the L2 folder.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Standard list item representation for a file."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "Tree/List Container",
+        "visual_evidence": "The overall vertical arrangement of items with indentation lines indicating hierarchy.",
+        "component_candidates": [
+          {
+            "name": "List",
+            "confidence": 0.85,
+            "reason": "Common container for vertical lists of items."
+          },
+          {
+            "name": "Tree",
+            "confidence": 0.9,
+            "reason": "The presence of folder icons, expand/collapse arrows, and indentation strongly suggests a Tree component structure."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI displays a hierarchical file structure with folders (L1, L2) and files.",
+      "Visual cues include folder icons, file icons, indentation lines, and a selection highlight state."
+    ],
+    "uncertainties": []
+  }
+}

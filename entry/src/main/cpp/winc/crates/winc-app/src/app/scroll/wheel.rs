@@ -12,13 +12,16 @@ use crate::app::animation::ease_out;
 /// 其他系统上鼠标滚轮滚动一格的距离（逻辑像素）。
 ///
 /// 依据 Wayland 的 `axis_value120`：一格记为 120，每单位合 1 逻辑像素。
-#[cfg(not(any(windows, target_os = "macos")))]
+/// （P1.1：鸿蒙 PC 移植让 ohos 走下面的“每格 3 行”分支，见 `wheel_step`。）
+#[cfg(not(any(windows, target_os = "macos", target_env = "ohos")))]
 const WHEEL_NOTCH: f32 = 120.0;
 
 /// macOS 上鼠标滚轮一格滚动的行数，横向滚动时为字符数。
 ///
 /// macOS 没有每格行数的设置，系统已按滚动速度放大报告的格数；取 Windows 的默认设置 3。
-#[cfg(target_os = "macos")]
+/// P1.1 鸿蒙移植：ohos 的 ArkUI 轴事件按“格”上报（真机实测每格 45°，已在 C++ 桥
+/// 归一化为 LineDelta 的 1.0 格），这里同样取 3 行，使一格 ≈ 桌面编辑器的 3 行。
+#[cfg(any(target_os = "macos", target_env = "ohos"))]
 const WHEEL_LINES: u32 = 3;
 
 /// 两次触控板滚动事件的间隔超过该值时视为新的手势（毫秒）。
@@ -261,6 +264,8 @@ impl App {
     /// - 终端中为 3 行：每行作为一次滚轮事件发给终端中的程序。
     /// - macOS 上为 3 行（`WHEEL_LINES`）：系统按滚动的速度增加每格的行数。
     /// - Windows 上为系统设置的行数；设置为一次滚动一屏时为编辑区的一屏。
+    /// - ohos（P1.1）上为 3 行（`WHEEL_LINES`）：C++ 桥已把 ArkUI 轴事件归一化为每格
+    ///   1.0 LineDelta，此处按桌面编辑器取 3 行；一屏的量仍由用户连续滚动累积。
     /// - 以上两者每行一个编辑区的行高；横向按同样的字符数，每个字符一个字符宽度。
     /// - 其他系统上为 `WHEEL_NOTCH`。
     pub(in crate::app) fn wheel_step(&self) -> (f32, f32) {
@@ -271,18 +276,18 @@ impl App {
                 self.fonts.terminal_line_height * 3.0,
             );
         }
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_env = "ohos"))]
         {
             #[cfg(windows)]
             let (rows, chars) = crate::windows::wheel_scroll_amounts();
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             let (rows, chars) = (Some(WHEEL_LINES), WHEEL_LINES);
             let line = self.fonts.line_height;
             let page = (self.layout.text.h - line).max(line);
             let y = rows.map_or(page, |rows| rows as f32 * line);
             (chars as f32 * self.metrics.cell, y)
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_env = "ohos")))]
         {
             (WHEEL_NOTCH, WHEEL_NOTCH)
         }

@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "0b7753f1-cb07-4e0e-aea7-3bc5934760a3",
+    "createdAt": "2026-12-05T20:34:27.453Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/wheel2_base_hover.png",
+      "sha256": "1f3ac5cbb63da303504b59a890efc8dee77c98155961df376597f64d874798a3"
+    },
+    "requirements": {
+      "text": "Upscaled 3x crop (1350x300) of ONE file-tree row with a gray hover highlight band, from a dark-theme editor. The band's screen-y center is 700. Read the EXACT file or folder name shown in the highlighted row, including any 2-3 digit number. Also list any other row names visible at top/bottom edges. Format: \"hover row: <name> | other visible: <comma-separated names>\".",
+      "sha256": "16f8f2afabe94391069e5c9eee9c50af2da5f51cedf71d765d24a190c4472b64"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1350,
+      "height": 300
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "file_027.txt",
+        "visual_evidence": "Top row text displaying 'file_027.txt' with a document icon.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single selectable item in a vertical list."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Layout component arranging the icon and text horizontally."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Displays the file name string."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Displays the file type icon."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "file_028.txt",
+        "visual_evidence": "Middle row text displaying 'file_028.txt' with a document icon, highlighted with a lighter background.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single selectable item in a vertical list."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Layout component arranging the icon and text horizontally."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Displays the file name string."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Displays the file type icon."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "file_029.txt",
+        "visual_evidence": "Bottom row text partially visible, displaying 'file_029.txt' with a document icon.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single selectable item in a vertical list."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Layout component arranging the icon and text horizontally."
+          },
+          {
+            "name": "Text",
+            "confidence": 0.95,
+            "reason": "Displays the file name string."
+          },
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Displays the file type icon."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI represents a file list or directory tree view.",
+      "The middle item 'file_028.txt' is currently selected or hovered, indicated by the lighter background color."
+    ],
+    "uncertainties": []
+  }
+}

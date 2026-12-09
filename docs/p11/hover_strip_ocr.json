@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "49db633e-7b69-467d-9ac1-5bc0e9be9a83",
+    "createdAt": "2026-12-05T19:59:40.563Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/hover_strip.png",
+      "sha256": "8c1cf049835d637d93a704a2b6b4473063c2b7e40eb1792d38cc7a519e7e3724"
+    },
+    "requirements": {
+      "text": "This image is a single file-tree row (possibly with a light hover-highlight background) from a dark editor, upscaled. Read the row text exactly (file or folder name). Answer with just the name and whether it has a highlight.",
+      "sha256": "42f332b6c341c5beaa7cf46d814abe27b333f2fdd3fbcc4c2c02771ba1957996"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 2340,
+      "height": 400
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "file_007.txt",
+        "visual_evidence": "Text 'file_007.txt' with a document icon, highlighted with a lighter background indicating selection or hover state.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable item in a list, often used in file explorers."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "A horizontal layout container for the icon and text."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "file_008.txt",
+        "visual_evidence": "Text 'file_008.txt' with a document icon, appearing as a standard list item.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable item in a list, often used in file explorers."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "A horizontal layout container for the icon and text."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "Folder Header",
+        "visual_evidence": "Top row containing a chevron icon, a folder icon, and text 'L1'.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.85,
+            "reason": "Acts as a header or parent item in a hierarchical list."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Horizontal arrangement of icons and text."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI represents a file tree or directory listing with hierarchical indentation.",
+      "The design uses a dark theme with light text and icons."
+    ],
+    "uncertainties": []
+  }
+}

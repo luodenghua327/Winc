@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 2,
+  "status": "ok",
+  "producer": {
+    "tool": "recognize_ui_components",
+    "model": "Qwen3_5_397B_A17B_w8a8_single",
+    "invocationId": "d931e031-6933-464c-8830-d535abe34381",
+    "createdAt": "2026-12-05T20:05:31.215Z"
+  },
+  "inputs": {
+    "image": {
+      "path": "docs/p11/ts0_treetop.png",
+      "sha256": "aaf006abcdcef348be5426999aea78d85587ee0d96e2cd7de8ad6482a3dba003"
+    },
+    "requirements": {
+      "text": "Cropped top of a file tree (dark theme), upscaled. List the visible rows top-to-bottom with exact names (e.g. L1, file_0NN.txt). Plain list only.",
+      "sha256": "928e06886388e6a335ac85367a3a97f4886c350f9abb1a594ec714515b6a87e2"
+    }
+  },
+  "analysis": {
+    "canvas": {
+      "width": 1755,
+      "height": 660
+    },
+    "visible_components": [
+      {
+        "id": "component-1",
+        "name": "L1",
+        "visual_evidence": "Top-level folder item with a downward arrow icon and folder icon.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a single row in a list or tree structure."
+          },
+          {
+            "name": "Row",
+            "confidence": 0.8,
+            "reason": "Horizontal layout containing the icon and text."
+          }
+        ]
+      },
+      {
+        "id": "component-2",
+        "name": "L2",
+        "visual_evidence": "Second-level folder item, highlighted with a blue background, indicating selection or focus.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a selectable row in the list."
+          },
+          {
+            "name": "Stack",
+            "confidence": 0.7,
+            "reason": "Could be used to overlay the selection background color behind the content."
+          }
+        ]
+      },
+      {
+        "id": "component-3",
+        "name": "L3",
+        "visual_evidence": "Third-level folder item with a right-pointing arrow icon, indicating it is collapsed.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a row in the hierarchical list."
+          }
+        ]
+      },
+      {
+        "id": "component-4",
+        "name": "file_000.txt",
+        "visual_evidence": "File item with a document icon and text label.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a file entry in the list."
+          }
+        ]
+      },
+      {
+        "id": "component-5",
+        "name": "file_001.txt",
+        "visual_evidence": "File item with a document icon and text label.",
+        "component_candidates": [
+          {
+            "name": "ListItem",
+            "confidence": 0.9,
+            "reason": "Represents a file entry in the list."
+          }
+        ]
+      },
+      {
+        "id": "component-6",
+        "name": "Folder Icon",
+        "visual_evidence": "Outline of a folder next to L1, L2, and L3 text.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Standard way to display static icons in ArkUI."
+          },
+          {
+            "name": "SymbolGlyph",
+            "confidence": 0.8,
+            "reason": "If using system symbols, though these look like custom SVGs."
+          }
+        ]
+      },
+      {
+        "id": "component-7",
+        "name": "File Icon",
+        "visual_evidence": "Outline of a document next to file_000.txt and file_001.txt text.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Standard way to display static icons in ArkUI."
+          }
+        ]
+      },
+      {
+        "id": "component-8",
+        "name": "Expand/Collapse Arrow",
+        "visual_evidence": "Small chevron icons (down for L1/L2, right for L3) indicating tree state.",
+        "component_candidates": [
+          {
+            "name": "Image",
+            "confidence": 0.9,
+            "reason": "Used to display the arrow graphic."
+          },
+          {
+            "name": "Rotate",
+            "confidence": 0.7,
+            "reason": "Animation component likely used to rotate the arrow between 0 and 90 degrees."
+          }
+        ]
+      }
+    ],
+    "global_observations": [
+      "The UI represents a hierarchical file tree structure.",
+      "Indentation is used to visualize the parent-child relationship between items.",
+      "One item (L2) is in a selected or active state, indicated by a background highlight."
+    ],
+    "uncertainties": [
+      "The specific container component for the whole list (e.g., List, Scroll, or a custom Tree component) cannot be determined from the cropped image alone."
+    ]
+  }
+}

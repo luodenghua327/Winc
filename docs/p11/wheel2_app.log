@@ -1,0 +1,52 @@
+12-06 04:28:27.925   614 29797 I C02DA0/hiview/FaultLeakDetectorUtil: GetAllProcessIonInfo: READ ALL PROCESS ION INFO FINSISHED, info: 1620:155604,54627:104480,41649:99756,4446:96632,61845:94428,47243:82620,4009:73104,27590:54620,53907:54208,13278:46700,51597:45128,11187:38536,34161:25692,1589:24576,878:18432,59896:13600,5143:13176,35444:12832,41221:7980,32394:3584,23647:3072,60172:2624,53428:2560,36931:2128,1654:756,1036:512
+12-06 04:28:29.163   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AB:1563598|586]SendMsg:27590, pointerAc:5, PI:0
+12-06 04:28:29.164 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563598|249]ac: move, first: 1563586-(2026-12-06 04:16:20.037ms), 1563597, count: 12, last: ac: axis-begin: 1563598
+12-06 04:28:29.164 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563598|721]id:1563598 recv, BI:-1, PBS:0
+12-06 04:28:29.164 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:135,InputId:1563598,wid:761,ac:5
+12-06 04:28:29.166 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:29.166 27590 27590 I C03934/com.example.myapplication/AceUIEvent: [(-2:100000:singleton)] IsCompatibleConvertingEnabledFor get result successfully 
+12-06 04:28:29.166 27590 27590 I C03934/com.example.myapplication/AceUIEvent:  transformEnable is 1, mousetransEnable is 1 
+12-06 04:28:29.166 27590 27590 I C03934/com.example.myapplication/AceUIEvent: result is 0.
+12-06 04:28:29.166 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563598, axisId:0, type=1, inject=0
+12-06 04:28:29.167 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563598, TTHRTI: 
+12-06 04:28:29.260   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AE:1563599|586]SendMsg:27590, pointerAc:7, PI:0
+12-06 04:28:29.261 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563599|249]ac: axis-end: 1563599
+12-06 04:28:29.261 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563599|721]id:1563599 recv, BI:-1, PBS:0
+12-06 04:28:29.261 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:136,InputId:1563599,wid:761,ac:7
+12-06 04:28:29.263   611 60244 I C01800/samgr/SAMGR: NF SA:8600,27590_1051
+12-06 04:28:29.263 27590 27590 E C02D66/com.example.myapplication/XPERF_SERVICE: [CheckClientValid]: Failed to get SystemAbility[XPERF_SA_ID].
+12-06 04:28:29.263 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:29.263 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563599, axisId:0, type=3, inject=0
+12-06 04:28:31.104   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AB:1563600|586]SendMsg:27590, pointerAc:5, PI:0
+12-06 04:28:31.104 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563600|249]ac: axis-begin: 1563600
+12-06 04:28:31.104 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563600|721]id:1563600 recv, BI:-1, PBS:0
+12-06 04:28:31.104 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:137,InputId:1563600,wid:761,ac:5
+12-06 04:28:31.106 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:31.106 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563600, axisId:0, type=1, inject=0
+12-06 04:28:31.107 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563600, TTHRTI: 
+12-06 04:28:31.203   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AE:1563601|586]SendMsg:27590, pointerAc:7, PI:0
+12-06 04:28:31.203 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563601|249]ac: axis-end: 1563601
+12-06 04:28:31.203 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563601|721]id:1563601 recv, BI:-1, PBS:0
+12-06 04:28:31.203 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:138,InputId:1563601,wid:761,ac:7
+12-06 04:28:31.205   611 60244 I C01800/samgr/SAMGR: NF SA:8600,27590_1052
+12-06 04:28:31.205 27590 27590 E C02D66/com.example.myapplication/XPERF_SERVICE: [CheckClientValid]: Failed to get SystemAbility[XPERF_SA_ID].
+12-06 04:28:31.205 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:31.205 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563601, axisId:0, type=3, inject=0
+12-06 04:28:31.252   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AB:1563602|586]SendMsg:27590, pointerAc:5, PI:0
+12-06 04:28:31.253 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563602|249]ac: axis-begin: 1563602
+12-06 04:28:31.253 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AB:1563602|721]id:1563602 recv, BI:-1, PBS:0
+12-06 04:28:31.253 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:139,InputId:1563602,wid:761,ac:5
+12-06 04:28:31.254 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:31.254 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563602, axisId:0, type=1, inject=0
+12-06 04:28:31.255 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563602, TTHRTI: 
+12-06 04:28:31.351   878  3164 I C02805/multimodalinput/InputKeyFlow: [P:AE:1563603|586]SendMsg:27590, pointerAc:7, PI:0
+12-06 04:28:31.351 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563603|249]ac: axis-end: 1563603
+12-06 04:28:31.351 27590 27590 I C02805/com.example.myapplication/InputKeyFlow: [P:AE:1563603|721]id:1563603 recv, BI:-1, PBS:0
+12-06 04:28:31.351 27590 27590 I C04213/com.example.myapplication/InputKeyFlow: HandleInputEvent: eid:140,InputId:1563603,wid:761,ac:7
+12-06 04:28:31.352   611 60244 I C01800/samgr/SAMGR: NF SA:8600,27590_1053
+12-06 04:28:31.352 27590 27590 E C02D66/com.example.myapplication/XPERF_SERVICE: [CheckClientValid]: Failed to get SystemAbility[XPERF_SA_ID].
+12-06 04:28:31.352 27590 27590 W C03900/com.example.myapplication/Ace: [(-2:100000:singleton)] FeatureManager get config failed, key:multiModalInputOptions ret:1
+12-06 04:28:31.352 27590 27590 I C03951/com.example.myapplication/InputKeyFlow: [(100000:100000:scope)] ITK Id:1563603, axisId:0, type=3, inject=0
+12-06 04:28:33.187 36477 36477 I C057C8/wei.hmos.audioaccessorymanager/napi_remoteObject: OnJsRemoteRequestCallBack: 2000 time:166971427590474
+12-06 04:28:37.365 27590 27718 I C0420A/com.example.myapplication/WMSLife: NotifyAppUseControlStatus: isUseControl: 0, state_: 2, persistentId: 761
+12-06 04:28:37.365 27590 27718 I C0420A/com.example.myapplication/WMSLife: NotifyAfterLifecycleResumed: window has been in interactive status
