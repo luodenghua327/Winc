@@ -59,6 +59,11 @@ impl Preset {
             .filter(|b| !taken(b))
             .collect();
         out.extend(own);
+        // P2 鸿蒙适配（winc/PATCHES.md）：IDEA 方案附加绑定，仅 ohos 目标编译。
+        #[cfg(target_env = "ohos")]
+        if matches!(self, Preset::Idea) {
+            out.extend(rows_bindings(IDEA_OHOS, &[], os));
+        }
         out.sort_by_key(|b| b.when.breadth());
         out
     }
@@ -543,6 +548,16 @@ pub(super) const IDEA_LINUX: &[PresetRow] = &[
     row(ZoomIn, Everywhere, &[], &["ctrl+shift+alt+="]),
     row(ZoomOut, Everywhere, &[], &["ctrl+shift+alt+-"]),
     row(ResetZoom, Everywhere, &[], &["ctrl+shift+alt+0"]),
+];
+
+/// P2 鸿蒙适配（winc/PATCHES.md）：IDEA 方案在 ohos 上的附加绑定。
+/// 上游 pc 列 QuickOpen 仅 `ctrl+shift+n`/双击 Shift，且整表无 TogglePreview 行；
+/// 鸿蒙 PC（2in1 带物理键盘）补桌面编辑器通行的 `ctrl+p` 与 `ctrl+shift+v`。
+/// 仅 ohos 目标编译，不改变桌面平台行为。
+#[cfg(target_env = "ohos")]
+pub(super) const IDEA_OHOS: &[PresetRow] = &[
+    row(QuickOpen, Global, &[], &["ctrl+p"]),
+    row(TogglePreview, Editor, &[], &["ctrl+shift+v"]),
 ];
 
 /// VS Code 方案。

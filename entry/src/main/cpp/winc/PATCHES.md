@@ -139,3 +139,21 @@ LineDelta 格 = 120 逻辑像素），于是每格实际滚动 45 × 120 = 5400 
 | winc-app/src/app/scroll/wheel.rs | `WHEEL_LINES` 的 cfg 增加 `target_env = "ohos"`；`WHEEL_NOTCH` 的 cfg 排除 ohos；`wheel_step()` 的“按行”分支与取反分支都加入 `target_env = "ohos"`，使 ohos 与 macOS 一样“一格 = 3 行” | C++ 桥已把 45° 归一化为 1 个 LineDelta 格（见 xcomp.cpp OnAxisEventCB）；此处按桌面编辑器取 3 行。仅 ohos 生效，其他平台零行为变化 |
 
 注：方向与手势判定沿用上游逻辑；触摸（手指）滚动走 `inject_touch` 独立路径，不经本分支，行为不变。
+
+## P2 键位附加表（2026-12-09）：IDEA 方案补 ctrl+p / ctrl+shift+v
+
+真机诊断（物理键盘对照，hilog modifier 日志确证事件链正常）：IDEA 默认方案下
+`ctrl+shift+n` 能正常弹出 QuickOpen（键位表分发正常），但 `ctrl+p` 无响应、
+`ctrl+shift+v` 无响应。根因是**键位表缺行**，非事件链问题：
+- OHOS 编译时 `Os::CURRENT = Os::Linux`（keymap.rs 的 `cfg!` 判定），取 pc 列；
+  IDEA 表 pc 列 QuickOpen 仅 `ctrl+shift+n`/双击 Shift，`ctrl+p` 无绑定。
+- IDEA 整表无 TogglePreview 行（仅 VS Code 方案有 pc 列 `ctrl+shift+v`）。
+- P1-结论.md「Emacs 键位遮蔽」的诊断有误：Emacs ctrl+p/ctrl+e 只在 mac 列，
+  OHOS 上不激活，不存在遮蔽；已在 docs/P2-进度.md 勘误。
+
+注意 `rows_bindings` 的 `*_LINUX` 差异表按 `(action, when)` 只能**替换**主表已有行、
+不能新增行，故 TogglePreview 补行走独立附加表 + `bindings()` 内拼接，不走 IDEA_LINUX。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/keymap/presets.rs | 新增 `#[cfg(target_env = "ohos")] const IDEA_OHOS` 附加表（`QuickOpen/Global/ctrl+p`、`TogglePreview/Editor/ctrl+shift+v`，IDEA_LINUX 表之后）；`Preset::bindings()` 在 `out.extend(own)` 后新增 ohos 门控块：`Preset::Idea` 时 `out.extend(rows_bindings(IDEA_OHOS, &[], os))` | 鸿蒙 PC（2in1 物理键盘）补桌面编辑器通行的两处绑定；附加行不参与 COMMON 的 taken 过滤（增强而非抢占）；仅 ohos 目标编译，mac/Windows/Linux 桌面行为零变化；与 COMMON 表 Terminal 上下文的 TerminalPaste `ctrl+shift+v` 无冲突（`When::Terminal` 与 `When::Editor` 上下文互斥） |
