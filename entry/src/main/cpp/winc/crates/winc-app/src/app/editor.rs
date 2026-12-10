@@ -7,6 +7,8 @@ use super::*;
 
 pub(super) mod bookmarks;
 pub(crate) mod clipboard;
+#[cfg(target_env = "ohos")]
+pub(crate) mod clipboard_ohos;
 pub(crate) mod compare;
 pub(super) mod conflict;
 pub(super) mod cursors;

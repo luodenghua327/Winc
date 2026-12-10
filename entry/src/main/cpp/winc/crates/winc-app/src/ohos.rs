@@ -92,11 +92,17 @@ pub fn pick_result(path: Option<PathBuf>) {
 }
 
 /// 回投失败与原因（胶水层 `winc_ohos_pick_failed`；消费请求）。
+///
+/// `UserEvent::PickFailed` 是桌面门户平台的变体（`all(unix, not(macos))`，ohos 设备端
+/// 成立）；宿主测试（Windows）没有该变体，只验证出槽语义，不回投。
 pub fn pick_failed(error: String) {
     let Some(request) = locked(&PICK_REQUEST).take() else { return };
+    #[cfg(all(unix, not(target_os = "macos")))]
     let _ = request
         .proxy
         .send_event(UserEvent::PickFailed(request.pick, Some(error)));
+    #[cfg(not(all(unix, not(target_os = "macos"))))]
+    drop((request.pick, error));
 }
 
 /// 记录最近授权工作区（胶水层在 `winc_ohos_start_app` 之前调用，T016）。
@@ -112,4 +118,83 @@ pub fn take_startup_folder() -> Option<PathBuf> {
 /// 中毒的锁不致命：槽里的请求可能不完整，但结构本身仍可用。
 fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use winit::event_loop::EventLoop;
+
+    use super::*;
+    use crate::winc::Envelope;
+
+    /// 测试用的窗口代理：真实事件循环代理（事件投进去无人消费，仅验证不 panic）。
+    ///
+    /// winit 每进程只允许创建一个事件循环（再次创建报 `RecreationAttempt`），
+    /// 故本模块只在 [`pick_slot_lifecycle`] 里调用一次；Windows 测试线程不是主
+    /// 线程，构建时放开 `with_any_thread`。
+    fn test_proxy() -> WindowProxy {
+        let mut builder = EventLoop::<Envelope>::with_user_event();
+        #[cfg(windows)]
+        {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_any_thread(true);
+        }
+        WindowProxy::for_test(builder.build().unwrap().create_proxy())
+    }
+
+    /// 面板请求槽的完整生命周期（winc/PATCHES.md 测试批次钉住）：
+    ///
+    /// 1. 空槽上轮询/回投都是无操作（胶水层先于面板动作轮询、结果重复到达不 panic）；
+    /// 2. 同一请求只上报一次（`polled` 标记），成功回投消费整个请求，重复回投无操作；
+    /// 3. 保存面板带建议文件名（ArkTS `DocumentSaveOptions`）；失败回投同样消费请求；
+    /// 4. 中毒的锁不致命：持锁 panic 后 [`locked`] 经 `into_inner` 恢复，槽仍可用；
+    /// 5. 回投后槽可再次入槽，新请求重新上报一次。
+    #[test]
+    fn pick_slot_lifecycle() {
+        let proxy = test_proxy();
+        // 1. 空槽。
+        assert_eq!(poll_pick_request(), None);
+        pick_result(None);
+        pick_failed("槽上无请求".into());
+        assert_eq!(poll_pick_request(), None);
+        // 2. 文件面板：上报一次，回投消费。
+        put_pick_request(Pick::Open, PickPanel::File, String::new(), proxy.active());
+        assert_eq!(poll_pick_request(), Some((PickPanel::File, String::new())));
+        assert_eq!(poll_pick_request(), None, "同一请求只上报一次");
+        pick_result(Some(PathBuf::from("/data/app/a.rs")));
+        assert_eq!(poll_pick_request(), None, "回投后请求已出槽");
+        pick_result(None);
+        // 3. 保存面板（建议文件名）与失败回投。
+        put_pick_request(Pick::Open, PickPanel::Save, "未命名.md".into(), proxy.active());
+        assert_eq!(poll_pick_request(), Some((PickPanel::Save, "未命名.md".into())));
+        pick_failed("权限不足".into());
+        assert_eq!(poll_pick_request(), None, "失败回投已消费请求");
+        // 4. 中毒的锁。
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = locked(&PICK_REQUEST);
+            panic!("毒化面板槽");
+        }));
+        assert!(poisoned.is_err());
+        put_pick_request(Pick::Open, PickPanel::Folder, String::new(), proxy.active());
+        assert_eq!(poll_pick_request(), Some((PickPanel::Folder, String::new())));
+        pick_result(None);
+        // 5. 槽复用：新请求重新上报。
+        put_pick_request(Pick::Open, PickPanel::File, "b.rs".into(), proxy.active());
+        assert_eq!(poll_pick_request(), Some((PickPanel::File, "b.rs".into())));
+        pick_result(None);
+        assert_eq!(poll_pick_request(), None);
+    }
+
+    /// T016：最近授权工作区入槽一次、取走一次（ArkTS dataPreferences 兜底恢复），
+    /// 取空后为 `None`，可重新入槽覆盖。
+    #[test]
+    fn startup_folder_taken_once() {
+        put_startup_folder(PathBuf::from("/mnt/user/docs"));
+        assert_eq!(take_startup_folder(), Some(PathBuf::from("/mnt/user/docs")));
+        assert_eq!(take_startup_folder(), None, "只消费一次");
+        put_startup_folder(PathBuf::from("/data/restore"));
+        assert_eq!(take_startup_folder(), Some(PathBuf::from("/data/restore")));
+    }
 }

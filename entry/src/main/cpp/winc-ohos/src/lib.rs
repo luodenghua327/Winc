@@ -56,7 +56,7 @@ static APP_THREAD: Mutex<Option<JoinHandle<()>>> = const { Mutex::new(None) };
 /// insertText/deleteLeft → Ime::Commit / 合成 BACKSPACE）。
 #[no_mangle]
 pub extern "C" fn winc_ohos_version() -> u32 {
-    7
+    8
 }
 
 /// 设置环境变量（如 `HOME` = ArkTS `context.filesDir`）。须在
@@ -209,6 +209,16 @@ pub extern "C" fn winc_ohos_key_event(
 #[no_mangle]
 pub extern "C" fn winc_ohos_cursor_moved(x: f64, y: f64, modifiers: u32) -> i32 {
     winit_ohos::inject_cursor_moved(x, y, modifiers);
+    0
+}
+
+/// 直接同步修饰键状态（无伴随输入事件）：C++ 焦点/失焦回调清掉自跟踪
+/// 修饰键位时调用，让应用侧立即收到 ModifiersChanged(空)，避免键位
+/// 抬起事件被焦点切换吞掉后修饰键永久卡住（stuck-modifier 缺陷）。
+/// `modifiers` 为 MODIFIER_CTRL/SHIFT/ALT/SUPER 位掩码。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_modifiers_reset() -> i32 {
+    winit_ohos::inject_modifiers(0);
     0
 }
 

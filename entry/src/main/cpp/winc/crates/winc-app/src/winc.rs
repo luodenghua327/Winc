@@ -82,6 +82,16 @@ impl WindowProxy {
             inner: self.inner.clone(),
         }
     }
+
+    /// 测试用：直接持有事件循环代理构造（收件人固定 [`Recipient::Active`]）。
+    ///
+    /// `EventLoopProxy` 无法在测试里凭空捏造（`winc.rs` 正常路径由 [`Winc`] 在
+    /// `run()` 里创建），面板槽单测（`ohos.rs`）用它把请求入槽并验证回投不 panic；
+    /// 仅 `cfg(test)` 编译（winc/PATCHES.md 测试批次）。
+    #[cfg(test)]
+    pub(crate) fn for_test(inner: EventLoopProxy<Envelope>) -> WindowProxy {
+        WindowProxy { to: Recipient::Active, inner }
+    }
 }
 
 /// 窗口要本层代做的事：新建窗口、切换到其他窗口等窗口自身无法完成的操作，先记录下来，

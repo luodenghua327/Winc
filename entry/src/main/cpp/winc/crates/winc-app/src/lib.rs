@@ -28,7 +28,9 @@ mod large_alloc;
 mod layout;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_env = "ohos")]
+// P1 ohos：宿主 `cargo test` 也编译本模块（winc/PATCHES.md 测试批次）：门控放宽为
+// `any(target_env = "ohos", test)`，非测试的宿主构建与设备构建行为不变。
+#[cfg(any(target_env = "ohos", test))]
 pub mod ohos;
 #[cfg(all(unix, not(any(target_os = "macos", target_env = "ohos"))))]
 mod portal;

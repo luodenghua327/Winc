@@ -320,3 +320,270 @@ pub fn map_keycode(keycode: i32) -> MappedKey {
         },
     }
 }
+
+// P1 test batch (winit/PATCHES.md): table tests pinning the keycode mapping consumed
+// by the C++ bridge (xcomp.cpp forwards raw OH_NativeXComponent_KeyCode values).
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_char_key(
+        mapped: &MappedKey,
+        code: KeyCode,
+        location: KeyLocation,
+        base: &str,
+        shifted: &str,
+    ) {
+        assert_eq!(mapped.code, PhysicalKey::Code(code));
+        assert_eq!(mapped.location, location);
+        assert_eq!(mapped.base, Key::Character(SmolStr::new(base)));
+        assert_eq!(mapped.shifted, Key::Character(SmolStr::new(shifted)));
+    }
+
+    fn assert_named_key(
+        mapped: &MappedKey,
+        code: KeyCode,
+        location: KeyLocation,
+        named: NamedKey,
+    ) {
+        assert_eq!(mapped.code, PhysicalKey::Code(code));
+        assert_eq!(mapped.location, location);
+        assert_eq!(mapped.base, Key::Named(named));
+        assert_eq!(mapped.shifted, Key::Named(named));
+    }
+
+    fn assert_unidentified(mapped: &MappedKey) {
+        assert_eq!(mapped.code, PhysicalKey::Unidentified(NativeKeyCode::Unidentified));
+        assert_eq!(mapped.base, Key::Unidentified(NativeKey::Unidentified));
+        assert_eq!(mapped.shifted, Key::Unidentified(NativeKey::Unidentified));
+    }
+
+    #[test]
+    fn letters_map_contiguous_block() {
+        for i in 0..26u32 {
+            let lower = (b'a' + i as u8) as char;
+            let upper = (b'A' + i as u8) as char;
+            let mapped = map_keycode(2017 + i as i32);
+            assert_char_key(
+                &mapped,
+                LETTER_CODES[i as usize],
+                KeyLocation::Standard,
+                &lower.to_string(),
+                &upper.to_string(),
+            );
+        }
+        // Block boundaries: KEY_Z (2042) is the last letter; 2043 is comma.
+        assert_eq!(map_keycode(2042).code, PhysicalKey::Code(KeyCode::KeyZ));
+        assert_char_key(&map_keycode(2043), KeyCode::Comma, KeyLocation::Standard, ",", "<");
+    }
+
+    #[test]
+    fn digits_map_contiguous_block() {
+        for i in 0..10u32 {
+            let digit = (b'0' + i as u8) as char;
+            let shifted = DIGIT_SHIFT[i as usize];
+            let mapped = map_keycode(2000 + i as i32);
+            assert_char_key(
+                &mapped,
+                DIGIT_CODES[i as usize],
+                KeyLocation::Standard,
+                &digit.to_string(),
+                &shifted.to_string(),
+            );
+        }
+        // US QWERTY shift row spot checks.
+        assert_char_key(&map_keycode(2001), KeyCode::Digit1, KeyLocation::Standard, "1", "!");
+        assert_char_key(&map_keycode(2009), KeyCode::Digit9, KeyLocation::Standard, "9", "(");
+        assert_char_key(&map_keycode(2000), KeyCode::Digit0, KeyLocation::Standard, "0", ")");
+    }
+
+    #[test]
+    fn numpad_digits_map_contiguous_block() {
+        for i in 0..10u32 {
+            let digit = (b'0' + i as u8) as char;
+            let mapped = map_keycode(2103 + i as i32);
+            // NumLock assumed on: base == shifted, Numpad location.
+            assert_char_key(
+                &mapped,
+                NUMPAD_CODES[i as usize],
+                KeyLocation::Numpad,
+                &digit.to_string(),
+                &digit.to_string(),
+            );
+        }
+    }
+
+    #[test]
+    fn function_keys_map_two_ranges() {
+        // F1..F12 live at 2090..=2101.
+        for (i, (code, named)) in FN_KEYS.iter().enumerate().take(12) {
+            assert_named_key(
+                &map_keycode(2090 + i as i32),
+                *code,
+                KeyLocation::Standard,
+                *named,
+            );
+        }
+        // F13..F24 live at 2816..=2827.
+        for (i, (code, named)) in FN_KEYS.iter().enumerate().skip(12) {
+            assert_named_key(
+                &map_keycode(2816 + (i - 12) as i32),
+                *code,
+                KeyLocation::Standard,
+                *named,
+            );
+        }
+        assert_eq!(map_keycode(2090).base, Key::Named(NamedKey::F1));
+        assert_eq!(map_keycode(2101).base, Key::Named(NamedKey::F12));
+        assert_eq!(map_keycode(2816).base, Key::Named(NamedKey::F13));
+        assert_eq!(map_keycode(2827).base, Key::Named(NamedKey::F24));
+    }
+
+    #[test]
+    fn named_keys_map() {
+        assert_named_key(&map_keycode(2050), KeyCode::Space, KeyLocation::Standard, NamedKey::Space);
+        assert_named_key(&map_keycode(2054), KeyCode::Enter, KeyLocation::Standard, NamedKey::Enter);
+        assert_named_key(
+            &map_keycode(2055),
+            KeyCode::Backspace,
+            KeyLocation::Standard,
+            NamedKey::Backspace,
+        );
+        assert_named_key(&map_keycode(2071), KeyCode::Delete, KeyLocation::Standard, NamedKey::Delete);
+        assert_named_key(&map_keycode(2049), KeyCode::Tab, KeyLocation::Standard, NamedKey::Tab);
+        assert_named_key(&map_keycode(2070), KeyCode::Escape, KeyLocation::Standard, NamedKey::Escape);
+        assert_named_key(&map_keycode(2083), KeyCode::Insert, KeyLocation::Standard, NamedKey::Insert);
+        assert_named_key(&map_keycode(2081), KeyCode::Home, KeyLocation::Standard, NamedKey::Home);
+        assert_named_key(&map_keycode(2082), KeyCode::End, KeyLocation::Standard, NamedKey::End);
+        assert_named_key(&map_keycode(2068), KeyCode::PageUp, KeyLocation::Standard, NamedKey::PageUp);
+        assert_named_key(&map_keycode(2069), KeyCode::PageDown, KeyLocation::Standard, NamedKey::PageDown);
+        // Arrows (DPAD_* on OHOS).
+        assert_named_key(&map_keycode(2012), KeyCode::ArrowUp, KeyLocation::Standard, NamedKey::ArrowUp);
+        assert_named_key(
+            &map_keycode(2013),
+            KeyCode::ArrowDown,
+            KeyLocation::Standard,
+            NamedKey::ArrowDown,
+        );
+        assert_named_key(
+            &map_keycode(2014),
+            KeyCode::ArrowLeft,
+            KeyLocation::Standard,
+            NamedKey::ArrowLeft,
+        );
+        assert_named_key(
+            &map_keycode(2015),
+            KeyCode::ArrowRight,
+            KeyLocation::Standard,
+            NamedKey::ArrowRight,
+        );
+    }
+
+    #[test]
+    fn modifier_keys_map_sides() {
+        assert_named_key(&map_keycode(2047), KeyCode::ShiftLeft, KeyLocation::Left, NamedKey::Shift);
+        assert_named_key(
+            &map_keycode(2048),
+            KeyCode::ShiftRight,
+            KeyLocation::Right,
+            NamedKey::Shift,
+        );
+        assert_named_key(
+            &map_keycode(2072),
+            KeyCode::ControlLeft,
+            KeyLocation::Left,
+            NamedKey::Control,
+        );
+        assert_named_key(
+            &map_keycode(2073),
+            KeyCode::ControlRight,
+            KeyLocation::Right,
+            NamedKey::Control,
+        );
+        assert_named_key(&map_keycode(2045), KeyCode::AltLeft, KeyLocation::Left, NamedKey::Alt);
+        assert_named_key(&map_keycode(2046), KeyCode::AltRight, KeyLocation::Right, NamedKey::Alt);
+        // kbks names these Super*; the logical key is Meta.
+        assert_named_key(&map_keycode(2076), KeyCode::SuperLeft, KeyLocation::Left, NamedKey::Meta);
+        assert_named_key(&map_keycode(2077), KeyCode::SuperRight, KeyLocation::Right, NamedKey::Meta);
+        // Lock keys.
+        assert_named_key(
+            &map_keycode(2074),
+            KeyCode::CapsLock,
+            KeyLocation::Standard,
+            NamedKey::CapsLock,
+        );
+        assert_named_key(
+            &map_keycode(2075),
+            KeyCode::ScrollLock,
+            KeyLocation::Standard,
+            NamedKey::ScrollLock,
+        );
+    }
+
+    #[test]
+    fn punctuation_maps_us_layout() {
+        assert_char_key(&map_keycode(2043), KeyCode::Comma, KeyLocation::Standard, ",", "<");
+        assert_char_key(&map_keycode(2044), KeyCode::Period, KeyLocation::Standard, ".", ">");
+        assert_char_key(&map_keycode(2056), KeyCode::Backquote, KeyLocation::Standard, "`", "~");
+        assert_char_key(&map_keycode(2057), KeyCode::Minus, KeyLocation::Standard, "-", "_");
+        assert_char_key(&map_keycode(2058), KeyCode::Equal, KeyLocation::Standard, "=", "+");
+        assert_char_key(&map_keycode(2059), KeyCode::BracketLeft, KeyLocation::Standard, "[", "{");
+        assert_char_key(&map_keycode(2060), KeyCode::BracketRight, KeyLocation::Standard, "]", "}");
+        assert_char_key(&map_keycode(2061), KeyCode::Backslash, KeyLocation::Standard, "\\", "|");
+        assert_char_key(&map_keycode(2062), KeyCode::Semicolon, KeyLocation::Standard, ";", ":");
+        assert_char_key(&map_keycode(2063), KeyCode::Quote, KeyLocation::Standard, "'", "\"");
+        assert_char_key(&map_keycode(2064), KeyCode::Slash, KeyLocation::Standard, "/", "?");
+    }
+
+    #[test]
+    fn numpad_specials_map() {
+        assert_char_key(
+            &map_keycode(2113),
+            KeyCode::NumpadDivide,
+            KeyLocation::Numpad,
+            "/",
+            "/",
+        );
+        assert_char_key(
+            &map_keycode(2114),
+            KeyCode::NumpadMultiply,
+            KeyLocation::Numpad,
+            "*",
+            "*",
+        );
+        assert_char_key(
+            &map_keycode(2115),
+            KeyCode::NumpadSubtract,
+            KeyLocation::Numpad,
+            "-",
+            "-",
+        );
+        assert_char_key(&map_keycode(2116), KeyCode::NumpadAdd, KeyLocation::Numpad, "+", "+");
+        assert_char_key(
+            &map_keycode(2117),
+            KeyCode::NumpadDecimal,
+            KeyLocation::Numpad,
+            ".",
+            ".",
+        );
+        assert_named_key(
+            &map_keycode(2119),
+            KeyCode::NumpadEnter,
+            KeyLocation::Numpad,
+            NamedKey::Enter,
+        );
+        assert_named_key(
+            &map_keycode(2102),
+            KeyCode::NumLock,
+            KeyLocation::Standard,
+            NamedKey::NumLock,
+        );
+    }
+
+    #[test]
+    fn unknown_keycode_is_unidentified() {
+        assert_unidentified(&map_keycode(9999));
+        assert_unidentified(&map_keycode(0));
+        assert_unidentified(&map_keycode(-1));
+    }
+}

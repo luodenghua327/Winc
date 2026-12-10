@@ -60,6 +60,11 @@ std::mutex g_winMutex;
 OHNativeWindow *g_window = nullptr; // g_winMutex 保护
 std::atomic<double> g_scale{1.0};
 std::atomic<uint32_t> g_modifiers{0};
+/* GetKeyEventModifierKeyStates 活性标记：报告过非零值后自愈守卫才启用 */
+std::atomic<bool> g_modifierRawLive{false};
+/* 当前按住的鼠标键位掩码（OH_NATIVEXCOMPONENT_*_BUTTON 布局）；用于把鼠标
+ * 按压期间到达触摸回调的合成触摸与真实手指触摸区分开 */
+std::atomic<uint32_t> g_mouseButtons{0};
 std::atomic<uint64_t> g_presentCount{0};
 std::atomic<uint64_t> g_presentFail{0};
 
@@ -194,7 +199,21 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
         return;
     }
 
-    // 修饰键自跟踪：GetKeyEventModifierKeyStates 位布局无公开文档，不依赖
+    /*
+     * 修饰键自跟踪：GetKeyEventModifierKeyStates 位布局无公开文档，不作解码依据，
+     * 但零值可靠（任何布局的零都是零）。P2 终端批（2026-12-10 真机证据
+     * p2_term_hilog_20261210.log）：alt+f12 开面板时 alt 抬起事件被吞，ALT 位卡了
+     * 整场会话 86 分钟，ctrl+c/ctrl+d/退格全被污染成 ESC 前缀序列。自愈守卫：
+     * 该 API 报告过非零值（活性已证）后，非修饰键事件上报告零而自跟踪仍含修饰键
+     * → 自跟踪已陈旧，复位。修饰键自身的事件不参与（自身按压期原始值可能滞后）。
+     */
+    uint64_t rawKeys = 0;
+    const bool rawOk =
+        OH_NativeXComponent_GetKeyEventModifierKeyStates(keyEvent, &rawKeys) == 0;
+    if (rawOk && rawKeys != 0) {
+        g_modifierRawLive.store(true, std::memory_order_relaxed);
+    }
+
     uint32_t bit = 0;
     switch (code) {
         case KEY_SHIFT_LEFT:
@@ -220,14 +239,50 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
         uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
         mods = pressed ? (mods | bit) : (mods & ~bit);
         g_modifiers.store(mods, std::memory_order_relaxed);
-        OH_LOG_INFO(LOG_APP, "modifier keycode=%{public}d %{public}s mods=0x%{public}x", static_cast<int>(code),
-                    pressed ? "down" : "up", g_modifiers.load(std::memory_order_relaxed));
+        OH_LOG_INFO(LOG_APP, "modifier keycode=%{public}d %{public}s mods=0x%{public}x",
+                    static_cast<int>(code), pressed ? "down" : "up",
+                    g_modifiers.load(std::memory_order_relaxed));
+    } else if (rawOk && g_modifierRawLive.load(std::memory_order_relaxed) && rawKeys == 0 &&
+               g_modifiers.load(std::memory_order_relaxed) != 0) {
+        OH_LOG_INFO(LOG_APP, "modifiers heal: raw=0 tracked=0x%{public}x keycode=%{public}d, reset",
+                    g_modifiers.load(std::memory_order_relaxed), static_cast<int>(code));
+        g_modifiers.store(0, std::memory_order_relaxed);
+        winc_ohos_modifiers_reset();
     }
 
     bool capsLock = false;
     OH_NativeXComponent_GetKeyEventCapsLockState(keyEvent, &capsLock);
     winc_ohos_key_event(static_cast<int32_t>(code), pressed ? 1 : 0, 0,
                         g_modifiers.load(std::memory_order_relaxed), capsLock ? 1 : 0);
+}
+
+/*
+ * 焦点/失焦复位（P2 终端批）：ArkUI 焦点切换（面板开关、Picker、系统组件抢焦）会
+ * 吞掉修饰键抬起事件，自跟踪位永久卡住。失焦即复位；获焦同样复位（获焦前丢失的
+ * 抬起无从分辨）。复位后立即通知应用侧（ModifiersChanged），不等下一个按键。
+ */
+void ResetStuckModifiers(const char *why)
+{
+    const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+    if (mods != 0) {
+        g_modifiers.store(0, std::memory_order_relaxed);
+        winc_ohos_modifiers_reset();
+    }
+    OH_LOG_INFO(LOG_APP, "xcomponent %{public}s focus event, mods 0x%{public}x -> 0", why, mods);
+}
+
+void OnFocusEventCB(OH_NativeXComponent *component, void *window)
+{
+    (void)component;
+    (void)window;
+    ResetStuckModifiers("gain");
+}
+
+void OnBlurEventCB(OH_NativeXComponent *component, void *window)
+{
+    (void)component;
+    (void)window;
+    ResetStuckModifiers("lose");
 }
 
 // ---------------------------------------------------------------------------
@@ -271,13 +326,25 @@ void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
     const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
 
     switch (event.action) {
-        case OH_NATIVEXCOMPONENT_MOUSE_PRESS:
-        case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: {
-            const bool pressed = (event.action == OH_NATIVEXCOMPONENT_MOUSE_PRESS);
-            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), pressed ? 1 : 0, mods);
+        case OH_NATIVEXCOMPONENT_MOUSE_PRESS: {
+            g_mouseButtons.fetch_or(event.button, std::memory_order_relaxed);
+            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), 1, mods);
             winc_ohos_cursor_moved(x, y, mods); // 点击时同步指针位置
-            OH_LOG_INFO(LOG_APP, "mouse %{public}s button=0x%{public}x (%{public}.1f,%{public}.1f)",
-                        pressed ? "press" : "release", static_cast<int>(event.button), x, y);
+            OH_LOG_INFO(LOG_APP, "mouse press button=0x%{public}x (%{public}.1f,%{public}.1f)",
+                        static_cast<int>(event.button), x, y);
+            break;
+        }
+        case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: {
+            g_mouseButtons.fetch_and(~static_cast<uint32_t>(event.button), std::memory_order_relaxed);
+            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), 0, mods);
+            winc_ohos_cursor_moved(x, y, mods); // 点击时同步指针位置
+            OH_LOG_INFO(LOG_APP, "mouse release button=0x%{public}x (%{public}.1f,%{public}.1f)",
+                        static_cast<int>(event.button), x, y);
+            break;
+        }
+        case OH_NATIVEXCOMPONENT_MOUSE_CANCEL: {
+            // 焦点丢失/事件流被系统回收（API 18）：清掉全部按键位，防止卡住"按住中"
+            g_mouseButtons.store(0, std::memory_order_relaxed);
             break;
         }
         case OH_NATIVEXCOMPONENT_MOUSE_MOVE: {
@@ -337,6 +404,35 @@ void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
 {
     OH_NativeXComponent_TouchEvent event;
     if (OH_NativeXComponent_GetTouchEvent(component, window, &event) != 0) {
+        return;
+    }
+    /*
+     * 鼠标合成触摸过滤（P2 鼠标拖选修复，2026-12-11）：ArkUI 把鼠标按压/拖动合成
+     * 触摸流发给触摸回调。winc 的触摸手势机把越界（SLOP=8px）的单指移动转成滚动，
+     * 且 touch_blocks_mouse 用活跃触摸点拦截鼠标事件——真机上按住左键拖选表现为
+     * 内容滚动而非选中文字（编辑器/终端同病）。真实鼠标事件（press/move/release，
+     * P1.1 已校准坐标）走 DispatchMouseEventCB 且完整送达，因此这里把合成触摸
+     * 整流丢弃，让鼠标事件接管选择。
+     * 双重判定：① 事件来源为鼠标（GetTouchEventSourceType，API 12）；
+     * ② 鼠标键正被按住（兜底：来源查询失败/未标鼠标时仍拦下绝大多数合成事件，
+     * 代价是"按住鼠标同时手指触屏"这一罕见组合被丢——可接受）。
+     * 必须连同合成的 DOWN 一起丢：winc 的长按菜单由 since+500ms 定时器驱动，
+     * 悬挂的触摸起点会在 500ms 后弹菜单。
+     */
+    const bool mouseHeld = g_mouseButtons.load(std::memory_order_relaxed) != 0;
+    OH_NativeXComponent_EventSourceType sourceType = OH_NATIVEXCOMPONENT_SOURCE_TYPE_UNKNOWN;
+    const int32_t sourceRet =
+        OH_NativeXComponent_GetTouchEventSourceType(component, event.id, &sourceType);
+    const bool fromMouse = sourceRet == 0 && sourceType == OH_NATIVEXCOMPONENT_SOURCE_TYPE_MOUSE;
+    if (fromMouse || mouseHeld) {
+        static std::atomic<uint64_t> s_dropped{0};
+        const uint64_t n = s_dropped.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 10 || n % 120 == 0) {
+            OH_LOG_INFO(LOG_APP,
+                        "drop mouse-synth touch #%{public}llu type=%{public}d src=%{public}d ret=%{public}d held=%{public}d",
+                        static_cast<unsigned long long>(n), static_cast<int>(event.type),
+                        static_cast<int>(sourceType), static_cast<int>(sourceRet), mouseHeld ? 1 : 0);
+        }
         return;
     }
     // SDK 触摸枚举（DOWN=0/UP=1/MOVE=2/CANCEL=3）→ 胶水相位（0=Started/1=Moved/2=Ended/3=Cancelled）
@@ -523,6 +619,13 @@ void WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
 
     ret = OH_NativeXComponent_RegisterKeyEventCallback(nativeXComponent, OnKeyEventCB);
     OH_LOG_INFO(LOG_APP, "register key callback ret=%{public}d", ret);
+
+    // 焦点/失焦回调（P2 终端批）：复位被焦点切换卡住的修饰键位
+    ret = OH_NativeXComponent_RegisterFocusEventCallback(nativeXComponent, OnFocusEventCB);
+    OH_LOG_INFO(LOG_APP, "register focus callback ret=%{public}d", ret);
+
+    ret = OH_NativeXComponent_RegisterBlurEventCallback(nativeXComponent, OnBlurEventCB);
+    OH_LOG_INFO(LOG_APP, "register blur callback ret=%{public}d", ret);
 
     ret = OH_NativeXComponent_RegisterUIInputEventCallback(nativeXComponent, OnAxisEventCB,
                                                            ARKUI_UIINPUTEVENT_TYPE_AXIS);

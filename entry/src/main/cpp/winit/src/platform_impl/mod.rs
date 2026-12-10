@@ -11,11 +11,18 @@ mod linux;
 mod macos;
 #[cfg(orbital_platform)]
 mod orbital;
-#[cfg(ohos_platform)]
+// P1 test batch (winit/PATCHES.md): the OHOS backend is pure std (no OHOS SDK types),
+// so host `cargo test` on Windows compiles it AND aliases it as the active `platform`
+// below -- the root wrapper types (event::DeviceId, window::WindowId, KeyEventExtra,
+// CustomCursor, ...) bind to `platform_impl::platform`, so a backend compiled as a
+// side module next to another active backend cannot type-check. The windows backend
+// and its extension modules are cfg'd out under `test` for the same reason. Only the
+// test cfg changes; normal host builds and the aarch64-ohos target are unaffected.
+#[cfg(any(ohos_platform, all(test, windows_platform)))]
 mod ohos;
 #[cfg(web_platform)]
 mod web;
-#[cfg(windows_platform)]
+#[cfg(all(windows_platform, not(test)))]
 mod windows;
 
 #[cfg(android_platform)]
@@ -30,9 +37,12 @@ use macos as platform;
 use orbital as platform;
 #[cfg(ohos_platform)]
 use ohos as platform;
+// P1 test batch: see the comment on `mod ohos` above.
+#[cfg(all(test, windows_platform))]
+use ohos as platform;
 #[cfg(web_platform)]
 use web as platform;
-#[cfg(windows_platform)]
+#[cfg(all(windows_platform, not(test)))]
 use windows as platform;
 
 pub use self::platform::*;

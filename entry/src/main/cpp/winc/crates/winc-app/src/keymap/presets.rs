@@ -295,6 +295,19 @@ pub(super) const COMMON: &[PresetRow] = &[
 ];
 
 /// 共用的键在 Linux 上与 Windows 不同的部分。
+///
+/// P2 鸿蒙适配（winc/PATCHES.md）：ohos 上终端粘贴额外绑单按 `ctrl+v`。剪贴板
+/// 服务（API 26 商业分支）对无 `READ_PASTEBOARD` 的应用只放行"前台窗口近期收到
+/// 真实纯 Ctrl+V 按键手势"的读取（`IsCtrlVProcess`；真机证据 2026-12-11 02:37/
+/// 03:24 系列：编辑器纯 Ctrl+V 读取放行，终端 `ctrl+shift+v` 恒被拒
+/// status=201），`ctrl+shift+v` 不构成手势。绑 `ctrl+v` 让按键本身注册手势后再
+/// 读取即放行（跨应用数据同样）。桌面 Linux 保持上游行为：单按 `ctrl+v` 留给
+/// 终端里的程序。
+#[cfg(any(target_env = "ohos", test))]
+const TERMINAL_PASTE_LINUX: &[&str] = &["ctrl+v", "ctrl+shift+v", "shift+insert"];
+#[cfg(all(not(target_env = "ohos"), not(test)))]
+const TERMINAL_PASTE_LINUX: &[&str] = &["ctrl+shift+v", "shift+insert"];
+
 pub(super) const COMMON_LINUX: &[PresetRow] = &[
     // 单按 Ctrl 的 `ctrl+c`、`ctrl+v` 留给终端里的程序。
     row(
@@ -307,7 +320,7 @@ pub(super) const COMMON_LINUX: &[PresetRow] = &[
         TerminalPaste,
         Terminal,
         &[],
-        &["ctrl+shift+v", "shift+insert"],
+        TERMINAL_PASTE_LINUX,
     ),
 ];
 
@@ -610,8 +623,9 @@ pub(super) const IDEA_LINUX: &[PresetRow] = &[
 /// 鸿蒙 PC（2in1 带物理键盘）补桌面编辑器通行的 `ctrl+p` 与 `ctrl+shift+v`。
 /// P2 第二批：上游 IDEA 表无 Split/Pane 行（仅 VS Code 表绑定），按 VS Code 同款
 /// 补分屏/窗格键位；其中 `ctrl+k` 前缀与 ShowCommit 冲突，其默认键已让位（见上方
-/// `IDEA_SHOWCOMMIT_PC`）。仅 ohos 目标编译，不改变桌面平台行为。
-#[cfg(target_env = "ohos")]
+/// `IDEA_SHOWCOMMIT_PC`）。仅 ohos 目标编译，不改变桌面平台行为；宿主 `cargo test`
+/// 同样编译（winc/PATCHES.md 测试批次），由本文件末尾的测试模块直接断言表数据。
+#[cfg(any(target_env = "ohos", test))]
 pub(super) const IDEA_OHOS: &[PresetRow] = &[
     row(QuickOpen, Global, &[], &["ctrl+p"]),
     row(TogglePreview, Editor, &[], &["ctrl+shift+v"]),
@@ -1020,3 +1034,70 @@ pub(super) const VSCODE_LINUX: &[PresetRow] = &[
         &["ctrl+-", "ctrl+numpad_subtract"],
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stroke(key: KeyCode, mods: Mods) -> Stroke {
+        Stroke { key, mods }
+    }
+
+    /// P2 鸿蒙附加键位（[`IDEA_OHOS`]）在 pc 键位列上的展开：六行各一键、全部解析成功，
+    /// 键值与 winc/PATCHES.md 第二批登记一致（winc/PATCHES.md 测试批次钉住回归）。
+    #[test]
+    fn idea_ohos_bindings_parse() {
+        let bindings = rows_bindings(IDEA_OHOS, &[], Os::Windows);
+        assert_eq!(bindings.len(), 6, "每行恰好一个 pc 键");
+        let find = |action: Action| {
+            bindings
+                .iter()
+                .find(|b| b.action == action)
+                .expect("IDEA_OHOS 缺少命令行")
+        };
+        // 桌面编辑器通行键：QuickOpen=Ctrl+P（上游仅双击 Shift / Ctrl+Shift+N）。
+        let quick = find(Action::QuickOpen);
+        assert_eq!(quick.first, stroke(KeyCode::Char('p'), Mods::CTRL));
+        assert_eq!(quick.second, None);
+        // TogglePreview=Ctrl+Shift+V（上游整表无此行）。
+        let preview = find(Action::TogglePreview);
+        assert_eq!(preview.first, stroke(KeyCode::Char('v'), Mods::CTRL | Mods::SHIFT));
+        assert_eq!(preview.second, None);
+        // 分屏/窗格（VS Code 同款）：SplitRight=Ctrl+\、NextPane=Ctrl+K Ctrl+→。
+        assert_eq!(
+            find(Action::SplitRight).first,
+            stroke(KeyCode::Char('\\'), Mods::CTRL)
+        );
+        assert_eq!(
+            find(Action::SplitDown).second,
+            Some(stroke(KeyCode::Char('\\'), Mods::CTRL))
+        );
+        let pane = find(Action::NextPane);
+        assert_eq!(pane.first, stroke(KeyCode::Char('k'), Mods::CTRL));
+        assert_eq!(pane.second, Some(stroke(KeyCode::Right, Mods::CTRL)));
+        assert_eq!(
+            find(Action::PreviousPane).second,
+            Some(stroke(KeyCode::Left, Mods::CTRL))
+        );
+    }
+
+    /// [`IDEA_OHOS`] 只有 pc 键位列：不在 macOS 侧引入绑定，mac 列全为空。
+    #[test]
+    fn idea_ohos_has_no_mac_bindings() {
+        assert!(IDEA_OHOS.iter().all(|row| row.mac.is_empty()));
+        assert!(rows_bindings(IDEA_OHOS, &[], Os::Mac).is_empty());
+    }
+
+    /// P2 鸿蒙适配：ohos 终端粘贴键（`TERMINAL_PASTE_LINUX`）含纯 `ctrl+v`——剪贴板
+    /// 服务（API 26）只放行前台窗口真实纯 Ctrl+V 手势后的读取（见 `COMMON_LINUX`
+    /// 处注释），三键全部可解析，上游 `ctrl+shift+v`/`shift+insert` 键保留。
+    #[test]
+    fn terminal_paste_linux_ohos_includes_ctrl_v() {
+        assert!(TERMINAL_PASTE_LINUX.contains(&"ctrl+v"));
+        assert!(TERMINAL_PASTE_LINUX.contains(&"ctrl+shift+v"));
+        assert!(TERMINAL_PASTE_LINUX.contains(&"shift+insert"));
+        for key in TERMINAL_PASTE_LINUX {
+            assert!(parse_spec(key).is_some(), "{key} 无法解析");
+        }
+    }
+}

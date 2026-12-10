@@ -90,6 +90,10 @@ enum InjectedEvent {
         id: u64,
         force: Option<Force>,
     },
+    /// Modifier state pushed directly (no accompanying input event): used by the
+    /// C++ shell to clear tracked modifiers on focus loss, so a modifier whose
+    /// key-up was swallowed by a focus steal cannot stay latched forever.
+    Modifiers(ModifiersState),
     Ime(Ime),
 }
 
@@ -237,6 +241,15 @@ pub fn inject_keyboard_event(
 /// Injects a pointer move (physical pixels, window-relative).
 pub fn inject_cursor_moved(x: f64, y: f64, modifiers: u32) {
     push_event(InjectedEvent::CursorMoved { x, y, modifiers: modifiers_from_bits(modifiers) });
+}
+
+/// Injects a modifier-state change without an accompanying input event.
+///
+/// `modifiers` is a bitmask of [`MODIFIER_CTRL`]/[`MODIFIER_SHIFT`]/[`MODIFIER_ALT`]/
+/// [`MODIFIER_SUPER`]. The event loop emits a `ModifiersChanged` for it on the next
+/// pump; used by the C++ shell's focus/blur handlers to un-latch stuck modifiers.
+pub fn inject_modifiers(modifiers: u32) {
+    push_event(InjectedEvent::Modifiers(modifiers_from_bits(modifiers)));
 }
 
 /// Injects a mouse button press/release. `button` is an index into the
@@ -514,6 +527,11 @@ impl<T: 'static> EventLoop<T> {
                     force,
                     id,
                 })
+            },
+            InjectedEvent::Modifiers(modifiers) => {
+                // 仅同步修饰键状态（发出 ModifiersChanged），无窗口事件。
+                self.sync_modifiers(modifiers, callback);
+                return;
             },
             InjectedEvent::Ime(ime) => event::WindowEvent::Ime(ime),
         };
@@ -1207,5 +1225,347 @@ impl VideoModeHandle {
 
     pub fn monitor(&self) -> MonitorHandle {
         self.monitor.clone()
+    }
+}
+
+// P1 test batch (winit/PATCHES.md): host unit tests. The backend is pure std, so
+// `cargo test` on any host compiles it through the `test` gate on `platform_impl::mod`
+// (the active platform backend stays the host's own). Tests touching the module
+// statics (EVENT_QUEUE & co.) serialize on TEST_LOCK because the default harness runs
+// tests on parallel threads.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::ElementState;
+    use crate::keyboard::{KeyCode, KeyLocation, PhysicalKey};
+    use smol_str::SmolStr;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn new_loop<T: 'static>() -> EventLoop<T> {
+        EventLoop::<T>::new(&PlatformSpecificEventLoopAttributes::default())
+            .expect("failed to create OHOS test event loop")
+    }
+
+    fn take_all<T>(seen: &Mutex<Vec<T>>) -> Vec<T> {
+        std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    #[test]
+    fn modifier_bits_map_to_state() {
+        assert!(modifiers_from_bits(0).is_empty());
+
+        let ctrl = modifiers_from_bits(MODIFIER_CTRL);
+        assert!(ctrl.control_key());
+        assert!(!ctrl.shift_key());
+        assert!(!ctrl.alt_key());
+        assert!(!ctrl.super_key());
+
+        let shift = modifiers_from_bits(MODIFIER_SHIFT);
+        assert!(shift.shift_key());
+
+        let alt = modifiers_from_bits(MODIFIER_ALT);
+        assert!(alt.alt_key());
+
+        let meta = modifiers_from_bits(MODIFIER_SUPER);
+        assert!(meta.super_key());
+
+        let all = modifiers_from_bits(MODIFIER_CTRL | MODIFIER_SHIFT | MODIFIER_ALT | MODIFIER_SUPER);
+        assert!(all.control_key());
+        assert!(all.shift_key());
+        assert!(all.alt_key());
+        assert!(all.super_key());
+    }
+
+    #[test]
+    fn injected_events_drain_in_fifo_order() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+
+        inject_resized(100, 200);
+        inject_focused(true);
+        inject_close_requested();
+
+        let mut event_loop = new_loop::<()>();
+        let mut order: Vec<&'static str> = Vec::new();
+        event_loop.single_iteration(&mut |event, _| {
+            if let event::Event::WindowEvent { event: window_event, .. } = event {
+                let tag = match window_event {
+                    event::WindowEvent::Resized(_) => "resized",
+                    event::WindowEvent::Focused(true) => "focused",
+                    event::WindowEvent::Focused(false) => "unfocused",
+                    event::WindowEvent::CloseRequested => "close",
+                    _ => "other",
+                };
+                order.push(tag);
+            }
+        });
+
+        assert_eq!(order, vec!["resized", "focused", "close"]);
+    }
+
+    #[test]
+    fn send_event_wakes_a_waiting_pump() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+
+        let mut event_loop = new_loop::<String>();
+        event_loop.window_target.p.set_control_flow(ControlFlow::Wait);
+        let proxy = event_loop.create_proxy();
+
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let callback_seen = Arc::clone(&seen);
+
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            proxy.send_event("wake".to_owned()).expect("send_event failed");
+        });
+
+        let start = Instant::now();
+        let _status = event_loop.pump_events(Some(Duration::from_secs(10)), move |event, _| {
+            if let event::Event::UserEvent(tag) = event {
+                callback_seen.lock().unwrap_or_else(PoisonError::into_inner).push(tag);
+            }
+        });
+        let elapsed = start.elapsed();
+        sender.join().expect("sender thread panicked");
+
+        assert!(elapsed < Duration::from_secs(5), "pump did not wake early: {elapsed:?}");
+        assert_eq!(take_all(&seen), vec!["wake".to_owned()]);
+    }
+
+    #[test]
+    fn injection_wakes_a_waiting_pump() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+        FOCUSED.store(false, Ordering::Release);
+
+        let mut event_loop = new_loop::<()>();
+        event_loop.window_target.p.set_control_flow(ControlFlow::Wait);
+
+        let injector = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            inject_focused(true);
+        });
+
+        let seen: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
+        let callback_seen = Arc::clone(&seen);
+
+        let start = Instant::now();
+        let _status = event_loop.pump_events(Some(Duration::from_secs(10)), move |event, _| {
+            if let event::Event::WindowEvent {
+                event: event::WindowEvent::Focused(focused),
+                ..
+            } = event
+            {
+                let tag = if focused { "focused" } else { "unfocused" };
+                callback_seen.lock().unwrap_or_else(PoisonError::into_inner).push(tag);
+            }
+        });
+        let elapsed = start.elapsed();
+        injector.join().expect("injector thread panicked");
+
+        assert!(elapsed < Duration::from_secs(5), "pump did not wake early: {elapsed:?}");
+        assert_eq!(take_all(&seen), vec!["focused"]);
+        assert!(is_focused());
+    }
+
+    #[test]
+    fn ime_bridge_injections_are_paired_and_clamped() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // deleteLeft(2): one Backspace press/release pair per character.
+        lock_queue().clear();
+        inject_ime_delete_left(2);
+        {
+            let queue = lock_queue();
+            assert_eq!(queue.len(), 4);
+            for (i, item) in queue.iter().enumerate() {
+                match item {
+                    InjectedEvent::Keyboard { keycode, pressed, .. } => {
+                        assert_eq!(*keycode, 2055, "item {i} should be Backspace");
+                        assert_eq!(*pressed, i % 2 == 0, "item {i} should alternate press/release");
+                    },
+                    _ => panic!("expected a Keyboard event at item {i}"),
+                }
+            }
+        }
+
+        // deleteLeft(count) is clamped to 32 pairs.
+        lock_queue().clear();
+        inject_ime_delete_left(1000);
+        assert_eq!(lock_queue().len(), 64);
+
+        // sendFunctionKey ENTER: exactly one ENTER press/release pair.
+        lock_queue().clear();
+        inject_ime_enter();
+        {
+            let queue = lock_queue();
+            assert_eq!(queue.len(), 2);
+            match &queue[0] {
+                InjectedEvent::Keyboard { keycode, pressed, .. } => {
+                    assert_eq!(*keycode, 2054);
+                    assert!(*pressed);
+                },
+                _ => panic!("expected a Keyboard event"),
+            }
+            match &queue[1] {
+                InjectedEvent::Keyboard { keycode, pressed, .. } => {
+                    assert_eq!(*keycode, 2054);
+                    assert!(!*pressed);
+                },
+                _ => panic!("expected a Keyboard event"),
+            }
+        }
+    }
+
+    #[test]
+    fn letter_keys_follow_shift_xor_capslock() {
+        let event_loop = new_loop::<()>();
+
+        // KEY_A = 2017: letters follow Shift XOR CapsLock.
+        let cases: Vec<(ModifiersState, bool, &'static str)> = vec![
+            (ModifiersState::SHIFT, false, "A"), // shift
+            (ModifiersState::SHIFT, true, "a"), // shift + capslock
+            (ModifiersState::empty(), true, "A"), // capslock only
+            (ModifiersState::empty(), false, "a"), // neither
+        ];
+        for (modifiers, capslock, expected) in cases {
+            let event = event_loop.build_key_event(2017, true, false, modifiers, capslock);
+            assert_eq!(event.logical_key, Key::Character(SmolStr::new(expected)));
+            assert_eq!(event.text, Some(SmolStr::new(expected)));
+            assert_eq!(event.state, ElementState::Pressed);
+            assert_eq!(event.physical_key, PhysicalKey::Code(KeyCode::KeyA));
+            assert_eq!(event.location, KeyLocation::Standard);
+        }
+
+        // KEY_COMMA = 2043: non-letter keys ignore CapsLock and follow Shift only.
+        let comma_caps = event_loop.build_key_event(2043, true, false, ModifiersState::empty(), true);
+        assert_eq!(comma_caps.logical_key, Key::Character(SmolStr::new(",")));
+        let comma_shift = event_loop.build_key_event(2043, true, false, ModifiersState::SHIFT, true);
+        assert_eq!(comma_shift.logical_key, Key::Character(SmolStr::new("<")));
+
+        // Releases carry the logical key but no text.
+        let release = event_loop.build_key_event(2017, false, false, ModifiersState::SHIFT, false);
+        assert_eq!(release.state, ElementState::Released);
+        assert_eq!(release.logical_key, Key::Character(SmolStr::new("A")));
+        assert_eq!(release.text, None);
+    }
+
+    #[test]
+    fn concurrent_injection_and_user_events_all_delivered() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+
+        const THREADS: usize = 8;
+        const PER_THREAD: usize = 250;
+
+        let mut event_loop = new_loop::<u32>();
+        let proxy = event_loop.create_proxy();
+
+        let mut handles = Vec::new();
+        for _ in 0..THREADS {
+            let proxy = proxy.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..PER_THREAD as u32 {
+                    inject_keyboard_event(2017, true, false, 0, false);
+                    proxy.send_event(i).expect("send_event failed");
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("worker thread panicked");
+        }
+
+        let mut keyboard = 0usize;
+        let mut user = 0usize;
+        event_loop.single_iteration(&mut |event, _| match event {
+            event::Event::WindowEvent {
+                event: event::WindowEvent::KeyboardInput { .. },
+                ..
+            } => keyboard += 1,
+            event::Event::UserEvent(_) => user += 1,
+            _ => {},
+        });
+
+        assert_eq!(keyboard, THREADS * PER_THREAD);
+        assert_eq!(user, THREADS * PER_THREAD);
+    }
+
+    #[test]
+    fn inject_resized_updates_window_size_immediately() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+
+        inject_resized(640, 480);
+
+        // The static is updated before the event is drained (startup contract).
+        let window = Window;
+        assert_eq!(window.inner_size(), PhysicalSize::new(640, 480));
+        assert_eq!(MonitorHandle.size(), PhysicalSize::new(640, 480));
+
+        // The queued event still drains normally.
+        let mut event_loop = new_loop::<()>();
+        let mut resized = false;
+        event_loop.single_iteration(&mut |event, _| {
+            if let event::Event::WindowEvent { event: event::WindowEvent::Resized(size), .. } =
+                event
+            {
+                assert_eq!(size, PhysicalSize::new(640, 480));
+                resized = true;
+            }
+        });
+        assert!(resized);
+    }
+
+    #[test]
+    fn redraw_requested_is_delivered_only_while_running() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        lock_queue().clear();
+        REDRAW_REQUESTED.store(false, Ordering::Release);
+
+        let mut event_loop = new_loop::<()>();
+        let window = Window;
+        window.request_redraw();
+
+        // Not running (no Resumed yet): the redraw request is kept but not delivered.
+        let mut redraws = 0usize;
+        event_loop.single_iteration(&mut |event, _| {
+            if let event::Event::WindowEvent {
+                event: event::WindowEvent::RedrawRequested,
+                ..
+            } = event
+            {
+                redraws += 1;
+            }
+        });
+        assert_eq!(redraws, 0);
+
+        // After Resumed the pending redraw is delivered in the same iteration's tail.
+        inject_resumed();
+        let mut resumed = false;
+        event_loop.single_iteration(&mut |event, _| match event {
+            event::Event::Resumed => resumed = true,
+            event::Event::WindowEvent {
+                event: event::WindowEvent::RedrawRequested,
+                ..
+            } => redraws += 1,
+            _ => {},
+        });
+        assert!(resumed);
+        assert_eq!(redraws, 1);
+
+        // A redraw request while running is delivered on the next iteration.
+        window.request_redraw();
+        event_loop.single_iteration(&mut |event, _| {
+            if let event::Event::WindowEvent {
+                event: event::WindowEvent::RedrawRequested,
+                ..
+            } = event
+            {
+                redraws += 1;
+            }
+        });
+        assert_eq!(redraws, 2);
     }
 }

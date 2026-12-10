@@ -19,6 +19,7 @@ P0 OHOS 裁剪见 `Cargo.toml` 头注释（winit/softbuffer/fontconfig ohos 门�
 | src/renderer.rs | `with_buffers()`：`if let Target::Image` 改为 `match` + `#[cfg(not(target_env = "ohos"))] Target::Window(..) => {}` 空 臂 + `Target::Image` 臂（原 if-let 体原样移入） | T033 清理：ohos 上 `Target` 单变体，`if let` 触发 `irrefutable_let_patterns` 警告；match 空臂保住桌面两变体穷尽性，两平台行为不变 |
 | src/renderer.rs | ohos 版 `resize()` 内 `let Target::Image(..) else { return; }` 改为普通不可反驳 `let Target::Image(images) = &mut self.target;` | T033 清理：ohos 上 else 臂不可达（`unreachable_else` 警告）；该函数本就 `#[cfg(target_env = "ohos")]`，无桌面影响 |
 | src/renderer.rs | `present_drawn()`（ohos 专属）内同样去 `else { return drawn; }`，改普通 `let` | 同上（`unreachable_else` 警告清理） |
+| src/text.rs | `fontconfig` 模块门控改双臂：真 fontconfig 限 `all(target_os = "linux", not(target_env = "ohos"))`，空桩臂 `any(not(target_os = "linux"), target_env = "ohos")`；桩内 `for_char`/`files` 的 `allow(dead_code)` cfg_attr 追加 `target_env = "ohos"` | ohos 无 libfontconfig，字体来自 `/system/fonts`（font_path.rs 扫描）；原 P0 清单「等 14 处门控」未尽列出，此处补登记（审计 patches-audit.ps1 要求逐文件可追溯） |
 
 ## P0（Spike 阶段，既有）
 

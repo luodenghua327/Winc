@@ -10,6 +10,9 @@
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::path::Path;
+#[cfg(target_env = "ohos")]
+use std::process::Child;
+#[cfg(not(target_env = "ohos"))]
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -62,6 +65,8 @@ pub enum Poll {
 impl Client {
     /// 启动 `program`（辅助进程 `winc-pty`），收到消息时在读线程里调用 `wake`。
     ///
+    /// ohos 上 `program` 忽略：终端后端在进程内的线程里运行（[`super::ohos`]）。
+    ///
     /// # Errors
     ///
     /// 程序不存在、不能执行，或者创建读、写线程失败时返回对应的错误。
@@ -70,18 +75,36 @@ impl Client {
     ///
     /// 启动子进程后取不到 stdin 或 stdout 时 panic；两者都设成了管道，正常情况下不会发生。
     pub fn start(program: &Path, wake: impl Fn() + Send + 'static) -> io::Result<Client> {
-        let mut command = Command::new(program);
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        // Windows 上图形程序启动命令行程序时会弹出控制台窗口：`CREATE_NO_WINDOW`（0x0800_0000）
-        // 让辅助进程在后台运行，终端中的程序用的是辅助进程建的伪终端。
-        #[cfg(windows)]
-        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
-        let mut child = command.spawn()?;
-        let stdin = child.stdin.take().expect("stdin 是管道");
-        let stdout = child.stdout.take().expect("stdout 是管道");
+        // ohos 沙箱禁止 execve 包内的可执行文件：终端后端在 winc-pty 库内的线程里跑（host::ohos），
+        // 与主程序之间用管道按协议通信。
+        #[cfg(target_env = "ohos")]
+        let (stdin, stdout, child): (
+            Box<dyn Write + Send>,
+            Box<dyn Read + Send>,
+            Option<Child>,
+        ) = {
+            let _ = program;
+            let (write, read) = super::ohos::start_backend()?;
+            (write, read, None)
+        };
+        #[cfg(not(target_env = "ohos"))]
+        let (stdin, stdout, child) = {
+            let mut command = Command::new(program);
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::inherit());
+            // Windows 上图形程序启动命令行程序时会弹出控制台窗口：`CREATE_NO_WINDOW`（0x0800_0000）
+            // 让辅助进程在后台运行，终端中的程序用的是辅助进程建的伪终端。
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+            let mut child = command.spawn()?;
+            (
+                child.stdin.take().expect("stdin 是管道"),
+                child.stdout.take().expect("stdout 是管道"),
+                Some(child),
+            )
+        };
 
         let outbox = Arc::new((Mutex::new(Outbox::default()), Condvar::new()));
         let pending = Arc::clone(&outbox);
@@ -99,7 +122,9 @@ impl Client {
                 // 辅助进程退出了（或者数据不对）：再唤醒一次，让主程序发现并回收辅助进程。
                 lock(&received).closed = true;
                 wake();
-                let _ = child.wait();
+                if let Some(mut child) = child {
+                    let _ = child.wait();
+                }
             })?;
 
         Ok(Client {

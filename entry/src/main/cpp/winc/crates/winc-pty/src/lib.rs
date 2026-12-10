@@ -12,5 +12,7 @@ pub mod scripts;
 pub mod term;
 
 pub use host::{client, input};
+#[cfg(any(target_env = "ohos", all(test, unix)))]
+pub use host::ohos;
 pub use protocol::{Color, Event, Frame, Line, Marks, Run, Style};
 pub use term::{Terminal, width};

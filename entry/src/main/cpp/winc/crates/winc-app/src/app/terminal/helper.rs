@@ -142,6 +142,11 @@ impl App {
             self.terminal.error = Some(winc_i18n::t!("terminal-needs-conpty").into());
             return;
         }
+        // ohos 上终端后端在 winc-pty 库内以线程运行（沙箱禁止 execve 辅助进程），没有辅助进程
+        // 文件，`program` 参数用空路径占位；其他平台先找到辅助进程。
+        #[cfg(target_env = "ohos")]
+        let path = PathBuf::new();
+        #[cfg(not(target_env = "ohos"))]
         let Some(path) = helper_path() else {
             eprintln!("winc: 未找到 winc-pty（开发环境下请先运行 cargo build -p winc-pty）");
             self.terminal.error = Some(winc_i18n::t!("terminal-helper-missing").into());
@@ -1034,6 +1039,8 @@ impl App {
 
 /// 辅助进程的路径：环境变量 `WINC_PTY` 指定的，否则是和主程序放在一起的 `winc-pty`（Windows 上
 /// 是 `winc-pty.exe`；安装包中是 `Contents/MacOS/winc-pty`，开发时是 `target/debug/winc-pty`）。
+/// ohos 上不用：终端后端在进程内运行，见 [`App::start_terminal`]。
+#[cfg(not(target_env = "ohos"))]
 #[allow(
     clippy::disallowed_methods,
     reason = "只访问本机：辅助进程与主程序在同一目录"

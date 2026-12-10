@@ -32,8 +32,8 @@
 pub use crate::platform_impl::{
     attach_native_window, detach_native_window, inject_close_requested, inject_cursor_moved,
     inject_focused, inject_ime_commit, inject_ime_delete_left, inject_ime_enter,
-    inject_keyboard_event, inject_mouse_input, inject_mouse_wheel, inject_resized,
-    inject_resumed, inject_scale_factor, inject_suspended, inject_touch, is_focused,
-    is_ime_allowed, take_ime_cursor_area, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT,
-    MODIFIER_SUPER,
+    inject_keyboard_event, inject_modifiers, inject_mouse_input, inject_mouse_wheel,
+    inject_resized, inject_resumed, inject_scale_factor, inject_suspended, inject_touch,
+    is_focused, is_ime_allowed, take_ime_cursor_area, MODIFIER_ALT, MODIFIER_CTRL,
+    MODIFIER_SHIFT, MODIFIER_SUPER,
 };

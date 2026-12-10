@@ -159,9 +159,15 @@ fn terminal_clipboard_keys_follow_each_system() {
         runs(Os::Windows, ctrl, v, Context::Terminal),
         Some(TerminalPaste)
     );
-    for key in [c, v] {
-        assert_eq!(press(Os::Linux, ctrl, key, Context::Terminal), Lookup::None);
-    }
+    // P2 鸿蒙适配（winc/PATCHES.md 剪贴板批次）：测试构建下 `TERMINAL_PASTE_LINUX`
+    // 为 ohos 变体，终端粘贴含纯 `ctrl+v`（剪贴板服务 `IsCtrlVProcess` 只放行真实
+    // 纯 Ctrl+V 手势后的读取）；桌面 Linux 发布构建保持上游"单按留给终端里的程
+    // 序"（常量 not(test) 门控）。
+    assert_eq!(press(Os::Linux, ctrl, c, Context::Terminal), Lookup::None);
+    assert_eq!(
+        press(Os::Linux, ctrl, v, Context::Terminal),
+        Lookup::Run(vec![TerminalPaste])
+    );
     assert_eq!(
         runs(Os::Mac, Mods::META, c, Context::Terminal),
         Some(TerminalCopy)

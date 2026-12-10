@@ -1,10 +1,11 @@
 /*
- * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v7）。
+ * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v8）。
  * 与 winc-ohos/src/lib.rs 中 #[no_mangle] pub extern "C" 函数一一对应，
  * 增删接口时两侧必须同步修改。
  *
  * v5 起胶水层承载真实 winc-app，v6 增加文件面板通道（US2/T015），
- * v7 增加 IME 桥注入回向（US5/T024）。
+ * v7 增加 IME 桥注入回向（US5/T024），
+ * v8 增加修饰键直接同步（焦点/失焦复位卡键，P2 终端批）。
  * 启动时序（napi_init.cpp / xcomp.cpp）：
  *   1. winc_ohos_set_env("HOME", context.filesDir)
  *   2. winc_ohos_set_present_fn(winc_ohos_present_frame)   // xcomp.cpp 实现
@@ -61,6 +62,13 @@ int32_t winc_ohos_close_requested(void);
  */
 int32_t winc_ohos_key_event(int32_t keycode, uint32_t pressed, uint32_t repeat,
                             uint32_t modifiers, uint32_t capslock);
+
+/*
+ * 修饰键直接同步（无伴随输入事件）：C++ 焦点/失焦回调清掉自跟踪修饰键位时调用，
+ * 应用侧立即收到 ModifiersChanged(空)，避免修饰键抬起事件被焦点切换吞掉后
+ * 永久卡住（stuck-modifier 缺陷，P2 终端批真机证据 2026-12-10）。
+ */
+int32_t winc_ohos_modifiers_reset(void);
 
 /* 指针事件（物理像素，窗口相对坐标）；button 为 MouseEventButton 位值
  * （LEFT=0x01 RIGHT=0x02 MIDDLE=0x04 BACK=0x08 FORWARD=0x10） */

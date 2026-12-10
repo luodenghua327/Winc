@@ -253,3 +253,75 @@ ohos 上鼠标滚轮/触控板每格 3 行直接跳变（「干涩」），而�
 | 文件 | 改动 | 原因 |
 | --- | --- | --- |
 | winc-app/src/app/scroll/wheel.rs | `next_wheel_glide()` 的 `follows_refresh` 改为互斥三分支 cfg：macOS/Windows 沿用 `display_link.is_some()`；ohos（`target_env = "ohos"`）恒 `true`；其余平台恒 `false`。同步更新函数文档注释 | ohos 计时器续帧路径已被触摸 Fling 验证，启用后滚轮每格 125ms 缓动、连续滚动累积，消除跳变；桌面平台（含 Linux）cfg 分支与原二进制等价 |
+
+## P2 第四批（2026-12-10）：ohos 进程内终端后端（mksh 直连，无辅助进程）
+
+ohos 沙箱禁止 execve 包内 ELF（SELinux W^X，已实测），`winc-pty` 辅助进程方案不可行
+（探针证据 `docs/p2_term_mksh_probe.txt`）；系统 mksh 可 fork+exec，但 `/dev/ptmx`
+EACCES 不可分配伪终端。方案：终端后端整体搬进 winc-pty 库内的一个线程（新增
+`host/ohos.rs`），与主程序间用 `std::io::pipe()` 双向管道走原有分帧协议（完整复用
+`host::client` 的收发线程）；shell 为 `/system/bin/sh -i` 子进程（pre_exec setsid
+脱离进程组、stdout/stderr 同管道内核级合流），无回显——本地 `LineEdit` 行规程攒行、
+回显、退格（宽字符按格宽）、Ctrl+C（扫 /proc 杀孙进程 SIGINT）、Ctrl+D（drop stdin）。
+退出检测无 SIGCHLD：活 shell 每 [`EXIT_POLL`] 100ms `try_wait` 轮询 + 输出管道挂断。
+环境变量照 helper 滤 TERM 系/补 HOME/PATH/LC_CTYPE/COLUMNS/LINES。帧调度逻辑与
+`src/helper.rs` 保持一致（模块头注明需人工同步）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-pty/src/host/ohos.rs | 整文件新增（~1400 行，cfg `any(target_env = "ohos", all(test, unix))`）：`start_backend()` 起线程跑 `Backend` 事件循环（turn/poll/reap/spawn/finish），`Tab`/`Closing`/`LineEdit` 状态机 + 11 个单元测试 | ohos 无辅助进程可用，终端后端进程内化；`all(test, unix)` 让类 Unix 主机跑行规程单测（本机 Windows 不参与，真值靠真机矩阵） |
+| winc-pty/src/host/client.rs | `Client::start()` 双 cfg 块：ohos 走 `super::ohos::start_backend()`（`Box<dyn Write/Read + Send>`，child 恒 `None`），非 ohos 保留原 `Command` 分支；`use std::process::Child` 提为无条件、`Command`/`Stdio` 门到 not(ohos)；读线程收尾 `if let Some(mut child)` | 收发线程/分帧/背压逻辑两端复用；非 ohos 编译产物与上游等价（cfg 分支二选一） |
+| winc-pty/src/host.rs | 新增 `#[cfg(any(target_env = "ohos", all(test, unix)))] pub mod ohos;` | 模块声明门控，非 ohos 非 Unix-test 不编译 |
+| winc-pty/src/lib.rs | 新增 `#[cfg(any(target_env = "ohos", all(test, unix)))] pub use host::ohos;` | 未 re-export 时 `host`（私有 mod）内 ohos.rs 的私有项在 linux `cargo test` 下全量 dead_code 告警 |
+| winc-app/src/app/terminal/helper.rs | `start_terminal()`：ohos 分支 `path = PathBuf::new()` 占位（`Client::start` 忽略 program），非 ohos 保留 `helper_path()` 缺失降级（i18n `terminal-helper-missing`）；`helper_path()` 加 `#[cfg(not(target_env = "ohos"))]` | ohos 无辅助进程文件；桌面/辅助进程路径行为不变 |
+
+## 测试批次（2026-12-10）：宿主回归测试套件（cfg(test) 门控）
+
+按已批准计划（`.deveco/plans/1796889164205-shiny-circuit.md`）为 ohos 相关改动补宿主
+单元测试；全部 `cfg(test)` 或 `any(target_env = "ohos", test)` 门控，设备构建与桌面
+构建的二进制不变。宿主（Windows）运行：`cargo test -p winc-app --lib`（1002 通过）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/lib.rs | `pub mod ohos` 门控由 `target_env = "ohos"` 放宽为 `any(target_env = "ohos", test)` | 宿主 `cargo test` 编译 ohos.rs 的面板槽单测；非测试构建不变 |
+| winc-app/src/ohos.rs | `pick_failed()` 按 `all(unix, not(target_os = "macos"))` cfg 分裂：门户平台原样回投 `UserEvent::PickFailed`，其余（宿主测试）只消费请求不回投；新增 `#[cfg(test)] mod tests`（`pick_slot_lifecycle`：空槽惰性/单次上报/回投消费/中毒恢复/槽复用 5 组用例 + `startup_folder_taken_once`） | `PickFailed` 是桌面门户平台变体（Linux/ohos 成立，Windows 宿主测试不存在），不能放宽变体门控（会破坏 Windows 下 UserEvent 匹配穷尽性）；测试钉住面板请求槽状态机（put/poll/result/failed/poison）与 T016 工作区兜底 |
+| winc-app/src/winc.rs | `impl WindowProxy` 新增 `#[cfg(test)] pub(crate) fn for_test(EventLoopProxy<Envelope>)`（收件人固定 `Recipient::Active`） | 测试无法走 `Winc::run()` 正常构造路径；winit 每进程只允许一个事件循环（`RecreationAttempt`），测试内只建一次循环、代理克隆复用 |
+| winc-app/src/keymap/presets.rs | `IDEA_OHOS` 门控由 `target_env = "ohos"` 放宽为 `any(target_env = "ohos", test)`；新增 `#[cfg(test)] mod tests`（`idea_ohos_bindings_parse`：六行全解析+键值断言；`idea_ohos_has_no_mac_bindings`：mac 列为空） | 直接断言表数据而非经 `Preset::bindings()`（其 ohos 附加分支保持 `target_env = "ohos"` 门控不动，不改变现有宿主测试行为）；钉住 P2 第二批键位（QuickOpen=Ctrl+P、TogglePreview=Ctrl+Shift+V、分屏/窗格） |
+
+## P2 终端批次补丁（2026-12-10）：ONLCR 裸换行转换（无伪终端阶梯偏移修复）
+
+真机终端矩阵 #1/#8：`echo`/`ls` 等多行输出呈阶梯状，每行缩进等于上一行输出长度。
+根因：无 pty（`/dev/ptmx` EACCES，`docs/p2_term_mksh_probe.txt`），行规程不存在，
+子进程输出裸 `\n`，光标换行不回列首。修复：`feed()` 入口做 ONLCR 转换
+（裸 `\n` 前插 `\r`，`\r\n` 原样通过），状态机跨 chunk/unfed 边界持久。
+宿主单测 `cargo test -p winc-pty --lib`：120 通过（含 2 个新 Onlcr 测试）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-pty/src/host/ohos.rs | 新增 `Onlcr` 状态机（`prev_cr` 标志，`\r` 后紧跟的 `\n` 放行）；`Tab` 新增 `onlcr: Onlcr` + `converted: Vec<u8>`（复用暂存）；`feed()` 签名改 `&mut Tab`，每段先经 `onlcr.push()` 转换进 `converted` 再喂 `term.feed()`，喂完清空；`feed_output()` 两处调用点同步；spawn 的 Tab 字面量补两字段；新增单测 `onlcr_inserts_cr_before_bare_lf`、`onlcr_keeps_crlf_across_chunk_boundaries` | 没有伪终端时模拟行规程 ONLCR；状态在 Tab 内持久，跨 `unfed`/`FEED_PIECE` 边界正确；`\r\n` 分段到达（`\r` 段尾、`\n` 下段头）不重复插 `\r`；桌面平台不编译（模块整体 cfg 门控不变） |
+
+## P2 剪贴板批次（2026-12-11）：NDK pasteboard C API 直连（粘贴失效修复）
+
+真机终端矩阵 #9：复制/粘贴全部失效。根因：winc-app 的 arboard 在 ohos 上走 Linux
+X11/Wayland 后端，设备无 X11，`Clipboard::new()` 失败 → 读恒 `None`、写恒 false。
+修复：文本读/写/HTML 读直连 NDK `libpasteboard`/`libudmf` C API（API 13+ 公共库，
+`OH_Pasteboard_GetData`/`SetData` + udmf 组装）；图片/文件列表仍走 arboard（ohos 上
+失败返回 None/空/false，行为不变，留待下批）。宿主单测 `cargo test -p winc-app
+--lib`：1002 通过。读取管控（真机逆向 API 26 商业分支，服务端源码不公开）：无
+`READ_PASTEBOARD` 的应用读剪贴板，剪贴板服务按"前台窗口近期收到真实纯 Ctrl+V
+按键手势"放行（`IsCtrlVProcess`；编辑器纯 Ctrl+V 读取放行，真机证据
+2026-12-11 03:24），`libpasteboard` 客户端缓存直供自写内容但会在前后台切换等场景
+失效，失效后连自己写的内容也会被拒（status=201，证据 02:37 系列）。对策两层：
+① `clipboard_ohos` 自写缓存（`GetChangeCount` 计数校验）兜底应用内粘贴；② 终端
+粘贴额外绑纯 `ctrl+v`（presets.rs）让按键本身注册手势，跨应用粘贴随读取放行。
+`READ_PASTEBOARD` 本身是 system_basic + ACL 受限权限（自动签名不含 acls，声明即
+安装失败 `INSTALL_FAILED_GRANT_REQUEST_PERMISSIONS_FAILED`，实测 2026-12-11），
+不依赖该权限。
+
+| 文件 | 改动 | 原因 |
+| --- | --- |
+| winc-app/src/app/editor/clipboard_ohos.rs | 整文件新增（cfg `target_env = "ohos"`）：`unsafe extern "C"` 声明 libpasteboard/libudmf 两组 API；安全封装 `text()`/`html()`/`set_text()`——读经 `OH_Pasteboard_GetData` → `GetPrimaryPlainText`/`GetPrimaryHtml`，`IsRemoteData`（跨设备同步未完成，读取阻塞）时返回 `None`；写经 `UdmfData`+`UdmfRecord`+`UdsPlainText` 组装 → `SetData`；udmf 所有权约定：Uds 加入 Record、Record 加入 Data 后即销毁，GetData 的 Data 由调用方销毁；`set_text` 成功后取 `OH_Pasteboard_GetChangeCount`（全局变更计数）缓存自写文本（进程级 `Mutex<Option<OwnWrite>>`），读被服务端按权限拒绝（status=201，`libpasteboard` 客户端缓存未直供的场景）且计数未变（剪贴板仍是本应用写入的内容）时兜底返回缓存文本——真机证据：无 READ_PASTEBOARD 的应用读自己写的内容也会在客户端缓存失效（前后台切换等）后被服务端 `IsCtrlVProcess` 校验拒绝；计数拿不到（两端为 0）时仅写入后 15s 内兜底。读写结果经 `OH_LOG_Print`（`libhilog_ndk.z.so`，与 xcomp.cpp 同 domain 0x0057 / tag "winc.p1"）进 hilog 取证：Rust eprintln 不进 hilog，真机上 C API 成败只能靠日志判别 | arboard 在 ohos 不可用；NDK C API 是官方路径；跨设备数据与无权限按无内容降级，与 arboard 失败行为一致；自写缓存让应用内复制→粘贴不依赖服务端放行（真机权限管控的实测对策）；无 hilog 则每次真机失败都要盲猜是读失败还是写失败；桌面平台不编译 |
+| winc-app/src/app/editor.rs | 新增 `#[cfg(target_env = "ohos")] pub(crate) mod clipboard_ohos;` | 模块声明门控 |
+| winc-app/src/app/editor/clipboard.rs | `text()`/`html()`/`set_text()` 三方法 not(test) 臂分裂为 ohos（走 clipboard_ohos）与非 ohos（arboard 原路径）；`set_primary()` 加 ohos 臂（返回 false：PRIMARY 选区是 X11 特有概念，ohos 无此概念） | 最小接缝；图片/文件/PRIMARY 的 arboard 调用点不动（ohos 上失败降级不变）；桌面平台编译产物不变 |
+| winc-app/src/keymap/presets.rs | 新增 cfg 常量 `TERMINAL_PASTE_LINUX`（ohos/测试为 `["ctrl+v", "ctrl+shift+v", "shift+insert"]`，其余 `["ctrl+shift+v", "shift+insert"]`），`COMMON_LINUX` 表 TerminalPaste 行 pc 列改用该常量；新增宿主单测 `terminal_paste_linux_ohos_includes_ctrl_v`（三键存在 + 全部可解析） | ohos 剪贴板服务只对"前台窗口近期收到真实纯 Ctrl+V 按键手势"的读取消权限校验（`IsCtrlVProcess`，真机证据 2026-12-11 03:24 放行 / 02:37 拒绝），`ctrl+shift+v` 不构成手势；绑纯 `ctrl+v` 让按键注册手势后读取放行，终端上下文中该 Terminal 作用域绑定使 Global 的编辑器 Paste 让位（`lookup_allowed` 的 `owned` 规则）。桌面 Linux 保持上游"单按 ctrl+v 留给终端里的程序"行为，编译产物不变 |
+

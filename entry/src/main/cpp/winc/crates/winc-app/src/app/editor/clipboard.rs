@@ -201,7 +201,12 @@ impl Clipboard {
         {
             self.copied.clone()
         }
-        #[cfg(not(test))]
+        // ohos：arboard 无 X11 可用，走 NDK pasteboard C API（见 clipboard_ohos）。
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            super::clipboard_ohos::text()
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()?.get_text().ok()
         }
@@ -213,7 +218,12 @@ impl Clipboard {
         {
             self.copied_html.clone()
         }
-        #[cfg(not(test))]
+        // ohos：同上，NDK pasteboard C API。
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            super::clipboard_ohos::html()
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()?.get().html().ok()
         }
@@ -237,7 +247,12 @@ impl Clipboard {
             self.copied_image = None;
             true
         }
-        #[cfg(not(test))]
+        // ohos：NDK pasteboard C API 写入。
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            super::clipboard_ohos::set_text(&text)
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             self.system()
                 .is_some_and(|system| system.set_text(text).is_ok())
@@ -304,7 +319,13 @@ impl Clipboard {
             self.primary = Some(text);
             true
         }
-        #[cfg(not(test))]
+        // ohos：无 PRIMARY 选区（X11 特有概念），不写。
+        #[cfg(all(not(test), target_env = "ohos"))]
+        {
+            let _ = text;
+            false
+        }
+        #[cfg(all(not(test), not(target_env = "ohos")))]
         {
             use arboard::{LinuxClipboardKind, SetExtLinux};
             let primary = |system: &mut arboard::Clipboard| {
