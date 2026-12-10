@@ -315,13 +315,18 @@ impl App {
 
     /// 是否对鼠标滚轮使用过渡。
     ///
-    /// 只有存在显示链接、开着平滑滚动（`editor.smoothScrolling`）和界面动画时使用过渡。
+    /// 只有开着平滑滚动（`editor.smoothScrolling`）和界面动画、且窗口存在时使用过渡。
     /// Windows 和 macOS 14 起按显示器的刷新率绘制；其他系统上按计时器绘制，帧与屏幕刷新不同步，
-    /// 过渡只增加绘制量而不会更平滑。
+    /// 过渡只增加绘制量而不会更平滑。ohos 例外（winc/PATCHES.md「P2 第三批」）：无显示链接，
+    /// 但 `next_frame` 计时器续帧路径已被触摸 Fling 惯性滚动真机验证可用。
     fn next_wheel_glide(&self) -> bool {
         #[cfg(any(target_os = "macos", windows))]
         let follows_refresh = self.frame.display_link.is_some();
-        #[cfg(not(any(target_os = "macos", windows)))]
+        // P2 ohos：不以显示链接为前置——绘制前 advance_wheel_glide 推进过渡，
+        // animating() 含 wheel.glide 使 schedule_frame 续帧至过渡结束。
+        #[cfg(all(not(any(target_os = "macos", windows)), target_env = "ohos"))]
+        let follows_refresh = true;
+        #[cfg(all(not(any(target_os = "macos", windows)), not(target_env = "ohos")))]
         let follows_refresh = false;
         follows_refresh
             && self.smooth_scrolling()

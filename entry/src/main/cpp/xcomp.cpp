@@ -235,13 +235,18 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
 // ---------------------------------------------------------------------------
 
 /*
- * 滚轮换算（P1.1 缺陷修复）：ArkUI 轴事件在鼠标滚轮下以“度”为单位上报
- * （OH_ArkUI_AxisEvent_GetVerticalAxisValue 文档：鼠标滚轮为单次滚动的角增量），
- * 真机实测每格 45°、`GetScrollStep()` 亦为 45（2026-12-06 实测日志与截图证据见 docs/p11/）。
- * winc 侧把 LineDelta 的 1.0 当作一格处理（本移植已让 ohos 采用与 macOS 相同的
- * “每格 3 行”，见 winc-app 的 wheel_step），因此这里把 45° 归一化为 1 格。
- * 用 GetScrollStep 动态取“每格角度”（随系统滚动行数设置变化），缺失时回退 45。
- * 单事件夹到 ±3 格，防止异常大值一次滚飞；亚格增量按小数下发，触控板仍平滑。
+ * 滚轮换算（P2 第三批缺陷修复）：OH_ArkUI_AxisEvent_GetVerticalAxisValue 对鼠标滚轮
+ * 上报"单次滚动的角增量"（度，且已包含用户的滚动步长配置，见 SDK ui_input_event.h
+ * GetVerticalAxisValue 注释），真机实测每物理格恒为 45°（2026-12-06 与 2026-12-10 两次
+ * 实测一致，后者证据 docs/p2c_wheelglide_hilog.txt）。winc 侧把 LineDelta 的 1.0 当作
+ * 一格（winc-app 的 wheel_step 每格 3 行，同 macOS），因此这里按固定 45°/格归一化。
+ * 缺陷史：此前把 OH_ArkUI_AxisEvent_GetScrollStep（API 17，文档语义是"用户配置的滚动
+ * 步长系数 scale factor"，2026-12-10 真机返回 3）误当作"每格角度"，45/3=15 被
+ * AXIS_NOTCH_CLAMP 夹到 3，每物理格被放大 3 倍（编辑区 9 行/格、文件树 6.75 行/格），
+ * 真机表现"文件树滚动太快"即此因；2026-12-06 该 API 曾返回 45（或 0 走回退），行为碰巧
+ * 正确。GetScrollStep 语义为系数而非角度，一律不参与换算。
+ * 单事件夹到 ±3 格，防止异常大值一次滚飞；亚格增量按小数下发，触控板仍平滑
+ * （触控板 vertical 单位是 px，45px 视为一格，与 2026-12-06 已验证行为一致）。
  */
 constexpr double AXIS_DEGREES_PER_NOTCH = 45.0;
 constexpr double AXIS_NOTCH_CLAMP = 3.0;
@@ -308,19 +313,21 @@ void OnAxisEventCB(OH_NativeXComponent *component, ArkUI_UIInputEvent *event, Ar
     if (vertical == 0.0) {
         return; // 横向滚轮 P1 不消费
     }
-    // 每格角度：随系统滚动行数设置上报；缺失时按真机实测的 45°
-    double perNotch = static_cast<double>(OH_ArkUI_AxisEvent_GetScrollStep(event));
-    if (perNotch <= 0.0) {
-        perNotch = AXIS_DEGREES_PER_NOTCH;
-    }
-    double notches = vertical / perNotch;
+    /*
+     * 方向（P2 第三批缺陷修复）：winit-ohos 的 inject_mouse_wheel 约定"正数 = 向上滚"
+     * （视图朝文档顶部移动，桌面经典约定：向后滚 = 看下方内容）。ArkUI 轴值的正负与该约定
+     * 相反（SDK 文档：鼠标滚轮"positive for backward scrolling"，向后滚为正；真机实测
+     * 2026-12-10 用户确认方向反了），因此取反。触摸板两指滚动（px 值）走同一回调，一并
+     * 取反后与系统自然滚动方向一致（手指上移 = 内容上移 = 看下方内容）。
+     */
+    // 按固定的每格 45° 归一化；vertical 已含用户步长配置，GetScrollStep 是系数不参与换算
+    double notches = -vertical / AXIS_DEGREES_PER_NOTCH;
     if (notches > AXIS_NOTCH_CLAMP) {
         notches = AXIS_NOTCH_CLAMP;
     } else if (notches < -AXIS_NOTCH_CLAMP) {
         notches = -AXIS_NOTCH_CLAMP;
     }
-    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f perNotch=%{public}f notches=%{public}f",
-                vertical, perNotch, notches);
+    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f notches=%{public}f", vertical, notches);
     if (notches != 0.0) {
         winc_ohos_mouse_wheel(notches, g_modifiers.load(std::memory_order_relaxed));
     }

@@ -238,3 +238,18 @@ when=Markdown 的独立绑定，同样优先于组合键前缀（keymap.rs `look
 | 文件 | 改动 | 原因 |
 | --- | --- | --- |
 | winc-app/src/keymap/presets.rs | 新增 cfg 常量 `IDEA_MARKDOWNLINK_PC`（ohos 为 `&[]`，其余平台 `&["ctrl+k"]`），IDEA 表 MarkdownLink 行 pc 列改用该常量 | ohos 上 .md 上下文内 `ctrl+k` 也进组合键待定，分屏/窗格和弦在 Markdown 文档中行为一致；MarkdownLink 失去默认键，仍可从命令面板执行。桌面平台编译产物不变 |
+
+## P2 第三批（2026-12-10）：ohos 启用滚轮平滑滚动（WheelGlide）
+
+ohos 上鼠标滚轮/触控板每格 3 行直接跳变（「干涩」），而上游本就有滚轮过渡机制
+（`WheelGlide`：每格 125ms 缓出、同向连续滚动累积续接），仅因 `next_wheel_glide()`
+要求显示链接（display_link，macOS 14+/Windows 才有）被排除——上游注释：计时器绘制
+平台帧与屏幕刷新不同步，「过渡只增加绘制量而不会更平滑」。ohos 触摸 Fling 惯性滚动
+走同一 `next_frame` 计时器续帧路径（`animating()` 含 `wheel.glide`/`fling`，
+`schedule_frame` 续帧，绘制前 `advance_wheel_glide`/`advance_fling` 推进），已被
+真机验证流畅，故 ohos 不以显示链接为前置条件。逃生门：`editor.smoothScrolling`
+配置设 `false` 可运行时关闭，无需回滚。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/app/scroll/wheel.rs | `next_wheel_glide()` 的 `follows_refresh` 改为互斥三分支 cfg：macOS/Windows 沿用 `display_link.is_some()`；ohos（`target_env = "ohos"`）恒 `true`；其余平台恒 `false`。同步更新函数文档注释 | ohos 计时器续帧路径已被触摸 Fling 验证，启用后滚轮每格 125ms 缓动、连续滚动累积，消除跳变；桌面平台（含 Linux）cfg 分支与原二进制等价 |
