@@ -190,3 +190,51 @@ Cargo.toml 改写按原规则重放，上游版本间变化合并如下：
 
 预置行为决策（无源码改动）：`focus_window_with` 在 ohos 上直达 `Request::Focus`，
 无激活令牌申请；lib.rs `restored_standalone`（上游新行）与 ohos 启动兜底块共存。
+
+## P2 第二批（2026-12-10）：OHOS 多窗口门控（隐患防护）
+
+winc v0.2.719 的多窗口架构（进程层 `Winc { windows: Vec<Slot> }`）在 OHOS 上是隐患：
+winit OHOS 后端为单隐式窗口（`create_window` 恒返回同一窗口，WindowId 恒 0），任何
+追加窗口请求（菜单 NewWindow / OpenInNewWindow / MoveToNewWindow、最近列表
+OpenRecentInNewWindow、会话恢复 `others`、标签拖出 `move_tabs_to_new_window`、
+`editor.openFolderInNewWindow` 配置）触发 `Winc::new_window` 创建第二个 App 并
+`event_loop.create_window` → 双渲染器争抢单 surface。上游请求汇聚点唯一
+（`Winc::after_event` 全部经 `new_window`），单点门控即全覆盖；首窗口不经
+`new_window`（lib.rs 直接 `reserve()`+`App::new()`），门控不影响启动。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/winc.rs | `new_window` 加 `#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]`；函数体在 folder 去重 raise 分支与 hidden 复用分支之后、`reserve()/App::new` 之前插入 `#[cfg(target_env = "ohos")]` 块：flash `cmd-one-off-no-new-window`（active 窗口存在时）+ `eprintln!` 后返回 `None` | OHOS 单 surface 上追加 OS 窗口必然导致双渲染器争抢；`MoveToNewWindow` 由 `after_event` 既有 `unwrap_or(from)` 回退把文档放回原窗口（不丢失），其余请求安全丢弃；保留前置的 folder 去重 raise（请求目录恰为现有窗口时复用提升，无新建）。ohos 早退使函数后半段不可达、参数/局部变量未用，cfg_attr 仅在 ohos 放宽这两个 lint。桌面平台零行为变化、lint 不变 |
+
+## P2 第二批补丁 2（2026-12-10）：IDEA 方案分屏/窗格键位（真机 A1-A3 修复）
+
+真机验证第二批分屏矩阵时 A1（`Ctrl+\` 右分屏）/A2（`Ctrl+K Ctrl+\` 下分屏）/A3
+（`Ctrl+K Ctrl+←→` 窗格切换）全部无效，A4-A7（菜单/拖动路径）全部通过。排查结论：
+事件链与键码映射均正常（xcomp.cpp 注入、winit OHOS keycodes.rs 2061→Backslash、
+2014/2015→ArrowLeft/Right），失败纯在键位表——
+
+1. 上游 IDEA 表（presets.rs `IDEA`）整表无 SplitRight/SplitDown/NextPane/
+   PreviousPane 行，这些键只存在于 VS Code 表（上游 IntelliJ 同样不默认绑定分屏，
+   桌面 IDEA 方案用户走菜单），因此 `Ctrl+\` 无任何绑定；
+2. IDEA 表 `ShowCommit` 默认绑定 `ctrl+k`（Global 独立绑定），而键位查找
+   （keymap.rs `lookup_allowed`）中同键位独立绑定严格优先于组合键前缀，`Ctrl+K`
+   被直接消费为 ShowCommit，任何 `ctrl+k` 起头的组合键在 IDEA 方案下永远无法进入
+   待定状态。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/keymap/presets.rs | `IDEA` 表上方新增 cfg 常量 `IDEA_SHOWCOMMIT_PC`（ohos 为 `&[]`，其余平台 `&["ctrl+k"]`），`IDEA` 表 ShowCommit 行 pc 列改用该常量 | ohos 上释放 `ctrl+k` 供组合键前缀使用；桌面平台编译产物不变（cfg 常量在 not(ohos) 下即上游原值） |
+| winc-app/src/keymap/presets.rs | `IDEA_OHOS` 追加 4 行：SplitRight=`ctrl+\`、SplitDown=`ctrl+k ctrl+\`、NextPane=`ctrl+k ctrl+right`、PreviousPane=`ctrl+k ctrl+left`（均 Global、键位与 VS Code 表同款） | 键码映射已验证齐全，补齐绑定即生效；仅 ohos 目标编译。ShowCommit 在 ohos 失去默认键，仍可从菜单/命令面板执行（本移植无 commit 工作流依赖） |
+
+## P2 第二批补丁 3（2026-12-10）：Markdown 文档中 ctrl+k 组合键被 MarkdownLink 挡住
+
+补丁 2 上机后用户复测：A1-A3 全部通过，但「`Ctrl+K Ctrl+→` 切到 Markdown 文档的窗格
+后再按 `Ctrl+K`」会在光标处插入 `[]()` 链接骨架（`winc-preview` paragraph::link 空选
+区产物）。原因：IDEA 表首行 `MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]` 是
+when=Markdown 的独立绑定，同样优先于组合键前缀（keymap.rs `lookup_allowed`），在
+.md 文档里 `ctrl+k` 被直接消费为插入链接；上游桌面 IDEA 方案行为一致（VS Code 方案
+为此把 MarkdownLink 绑到 `ctrl+alt+k`）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/keymap/presets.rs | 新增 cfg 常量 `IDEA_MARKDOWNLINK_PC`（ohos 为 `&[]`，其余平台 `&["ctrl+k"]`），IDEA 表 MarkdownLink 行 pc 列改用该常量 | ohos 上 .md 上下文内 `ctrl+k` 也进组合键待定，分屏/窗格和弦在 Markdown 文档中行为一致；MarkdownLink 失去默认键，仍可从命令面板执行。桌面平台编译产物不变 |

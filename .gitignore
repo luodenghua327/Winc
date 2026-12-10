@@ -19,3 +19,7 @@
 
 # Rust 编译产物（内嵌 winc / winit / winc-ohos 的 target 目录，合计约 8.5GB）
 **/target/
+
+# DevEco Code 会话目录与临时取证工作区（证据整理后入库 docs/）
+/.deveco/
+**/.scratch/

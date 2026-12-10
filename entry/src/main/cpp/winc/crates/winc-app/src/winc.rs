@@ -1199,6 +1199,9 @@ impl Winc {
     /// 目录已经开在某个窗口里时切到那个窗口；关着的窗口（macOS 上关掉了最后一个窗口）先拿来用。
     /// 当前窗口处于全屏时，新窗口同样进入全屏。`cascade` 为真时新窗口相对当前窗口往右下错开，
     /// 否则用目录记下的大小和位置。`token` 同 [`Self::open_targets`]。
+    // P2 鸿蒙适配（winc/PATCHES.md）：ohos 早退门控使本函数后半段在该目标不可达，
+    // 参数与局部变量随之未用——仅 ohos 目标放宽这两个 lint，桌面平台 lint 不变。
+    #[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]
     fn new_window(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -1248,6 +1251,20 @@ impl Winc {
             self.activate(key);
             self.refresh_shared();
             return Some(key);
+        }
+
+        // P2 鸿蒙适配（winc/PATCHES.md）：OHOS 为单 surface 单隐式窗口（winit OHOS
+        // 后端 create_window 恒返回同一窗口），追加窗口会导致双渲染器争抢单 surface。
+        // 所有新建窗口请求（菜单/最近列表/会话恢复/标签拖出）经 after_event 汇聚到
+        // 此处统一拒绝；MoveToNewWindow 由 after_event 的 `unwrap_or(from)` 回退把
+        // 文档放回原窗口，不会丢失。仅 ohos 目标编译，桌面平台行为不变。
+        #[cfg(target_env = "ohos")]
+        {
+            if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
+                app.flash(winc_i18n::t!("cmd-one-off-no-new-window"));
+            }
+            eprintln!("winc: 多窗口在 OHOS 上不可用，已拒绝追加窗口请求");
+            return None;
         }
 
         // 配置用当前窗口的（和配置文件一样，各窗口之间已同步），最近列表重新读。

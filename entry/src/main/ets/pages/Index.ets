@@ -64,6 +64,12 @@ struct Index {
   // 最近一次 updateCursor 的光标区（去重；内容形如 "left,top,width,height"）
   private lastCursorKey: string = '';
   private imePollTimer: number = -1;
+  // P2 第二批（自愈+退避）：updateCursor 失败（12800009 输入法客户端被静默吊销等）
+  // 视为吊销信号——拆桥后由轮询按指数退避重挂（250ms→5s 封顶），
+  // 上报成功/onPageShow 复位；吊销状态转换各只记一次日志
+  private imeRevoked: boolean = false;
+  private imeRevokeCount: number = 0;
+  private imeRetryAfter: number = 0;
 
   aboutToAppear(): void {
     // T033：getContext(this) 已废弃 → UIContext 宿主 Context（@Entry 宿主恒有
@@ -144,6 +150,9 @@ struct Index {
     }
     // 系统面板（文件选择器等）抢焦点会静默吊销输入法绑定（T023 实证：无任何
     // 回调可感知），页面重新显示时强制重建一次（未挂载时即首次挂载路径）
+    // P2 第二批：页面重新显示是强信号，退避状态复位立即重试
+    this.imeRevokeCount = 0;
+    this.imeRetryAfter = 0;
     this.attachImeBridge(true);
   }
 
@@ -292,6 +301,12 @@ struct Index {
     } catch (error) {
       const err = error as BusinessError;
       hilog.warn(0x0057, 'winc.p1', 'IME bridge attach failed: %{public}d %{public}s', err.code, err.message);
+      // P2 第二批：吊销期内的重挂失败同样计入退避（防 attach 失败每 250ms 循环刷日志）
+      if (this.imeRevoked) {
+        const backoffMs: number = Math.min(250 * Math.pow(2, this.imeRevokeCount), 5000);
+        this.imeRevokeCount += 1;
+        this.imeRetryAfter = Date.now() + backoffMs;
+      }
     } finally {
       this.imeAttachBusy = false;
     }
@@ -328,7 +343,9 @@ struct Index {
       return;
     }
     if (this.imeController === null) {
-      if (!this.imeAttachBusy) {
+      // P2 第二批：吊销后的重挂受退避门控（imeRetryAfter 之前的轮询静默跳过；
+      // onPageShow/上报成功复位）。imeAttachBusy 时本就不重入
+      if (!this.imeAttachBusy && Date.now() >= this.imeRetryAfter) {
         this.attachImeBridge(false);
       }
       return;
@@ -373,9 +390,32 @@ struct Index {
       return;
     }
     this.lastCursorKey = key;
-    imc.updateCursor(cursorInfo).catch((error: BusinessError): void => {
-      hilog.warn(0x0057, 'winc.p1', 'updateCursor failed: %{public}d %{public}s', error.code, error.message);
-    });
+    imc.updateCursor(cursorInfo)
+      .then((): void => {
+        // P2 第二批：上报成功即吊销期结束（恢复日志只记一次）+ 退避复位
+        if (this.imeRevoked) {
+          hilog.info(0x0057, 'winc.p1',
+            'updateCursor recovered after %{public}d failed attempt(s)', this.imeRevokeCount);
+          this.imeRevoked = false;
+          this.imeRevokeCount = 0;
+          this.imeRetryAfter = 0;
+        }
+      })
+      .catch((error: BusinessError): void => {
+        // P2 第二批：失败（12800009 客户端被静默吊销等）视为吊销信号——拆桥 +
+        // 去重键失效，由 pollImeBridge 按退避重挂；吊销转换只记一次，
+        // 替代原先每 250ms 的失败刷屏
+        this.imeController = null;
+        this.lastCursorKey = '';
+        if (!this.imeRevoked) {
+          this.imeRevoked = true;
+          hilog.warn(0x0057, 'winc.p1',
+            'updateCursor failed (revoking IME bridge): %{public}d %{public}s', error.code, error.message);
+        }
+        const backoffMs: number = Math.min(250 * Math.pow(2, this.imeRevokeCount), 5000);
+        this.imeRevokeCount += 1;
+        this.imeRetryAfter = Date.now() + backoffMs;
+      });
   }
 
   /** 主窗口屏幕偏移（物理像素 [left, top]；CursorInfo 语义为屏幕绝对坐标）。 */

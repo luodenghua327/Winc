@@ -312,8 +312,22 @@ pub(super) const COMMON_LINUX: &[PresetRow] = &[
 ];
 
 /// IDEA 方案。
+/// P2 鸿蒙适配（winc/PATCHES.md）：ohos 上 `ctrl+k` 让位给组合键前缀（分屏/窗格，
+/// 见 [`IDEA_OHOS`]；独立绑定在查找时优先于同键位的组合键前缀）。ShowCommit 与
+/// Markdown 文档中的 MarkdownLink 不再默认绑定 `ctrl+k`（后者在 .md 文件里会优先
+/// 于组合键前缀插入 `[]()` 链接骨架），均仍可从菜单/命令面板执行。桌面平台保持
+/// 上游 `ctrl+k` 不变。
+#[cfg(target_env = "ohos")]
+const IDEA_SHOWCOMMIT_PC: &[&str] = &[];
+#[cfg(not(target_env = "ohos"))]
+const IDEA_SHOWCOMMIT_PC: &[&str] = &["ctrl+k"];
+#[cfg(target_env = "ohos")]
+const IDEA_MARKDOWNLINK_PC: &[&str] = &[];
+#[cfg(not(target_env = "ohos"))]
+const IDEA_MARKDOWNLINK_PC: &[&str] = &["ctrl+k"];
+
 pub(super) const IDEA: &[PresetRow] = &[
-    row(MarkdownLink, Markdown, &["cmd+k"], &["ctrl+k"]),
+    row(MarkdownLink, Markdown, &["cmd+k"], IDEA_MARKDOWNLINK_PC),
     row(MarkdownBold, Markdown, &["cmd+b"], &["ctrl+b"]),
     row(MarkdownItalic, Markdown, &["cmd+i"], &["ctrl+i"]),
     row(MarkdownCode, Markdown, &["shift+cmd+c"], &["ctrl+shift+c"]),
@@ -523,7 +537,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(ShowFiles, Global, &["cmd+1"], &["alt+1"]),
     row(ShowOutline, Global, &["cmd+7"], &["alt+7"]),
     row(GitShowChanges, Global, &["cmd+0"], &["alt+0"]),
-    row(ShowCommit, Global, &["cmd+k"], &["ctrl+k"]),
+    row(ShowCommit, Global, &["cmd+k"], IDEA_SHOWCOMMIT_PC),
     row(GitShowLog, Global, &["cmd+9"], &["alt+9"]),
     row(GitRewordCommit, Editor, &["f2"], &["f2"]),
     // 排在编辑提交说明之后：日志中的 F2 编辑提交说明，其余位置转到下一处问题。
@@ -594,11 +608,17 @@ pub(super) const IDEA_LINUX: &[PresetRow] = &[
 /// P2 鸿蒙适配（winc/PATCHES.md）：IDEA 方案在 ohos 上的附加绑定。
 /// 上游 pc 列 QuickOpen 仅 `ctrl+shift+n`/双击 Shift，且整表无 TogglePreview 行；
 /// 鸿蒙 PC（2in1 带物理键盘）补桌面编辑器通行的 `ctrl+p` 与 `ctrl+shift+v`。
-/// 仅 ohos 目标编译，不改变桌面平台行为。
+/// P2 第二批：上游 IDEA 表无 Split/Pane 行（仅 VS Code 表绑定），按 VS Code 同款
+/// 补分屏/窗格键位；其中 `ctrl+k` 前缀与 ShowCommit 冲突，其默认键已让位（见上方
+/// `IDEA_SHOWCOMMIT_PC`）。仅 ohos 目标编译，不改变桌面平台行为。
 #[cfg(target_env = "ohos")]
 pub(super) const IDEA_OHOS: &[PresetRow] = &[
     row(QuickOpen, Global, &[], &["ctrl+p"]),
     row(TogglePreview, Editor, &[], &["ctrl+shift+v"]),
+    row(SplitRight, Global, &[], &["ctrl+\\"]),
+    row(SplitDown, Global, &[], &["ctrl+k ctrl+\\"]),
+    row(NextPane, Global, &[], &["ctrl+k ctrl+right"]),
+    row(PreviousPane, Global, &[], &["ctrl+k ctrl+left"]),
 ];
 
 /// VS Code 方案。
