@@ -18,6 +18,8 @@
 #include <native_buffer/native_buffer.h>
 #include <native_window/external_window.h>
 
+#include <unistd.h>
+
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -161,8 +163,10 @@ void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window)
     {
         std::lock_guard<std::mutex> lock(g_winMutex);
         g_window = nullptr;
+        // unmap 必须在锁内：WincPresentFrame 全程持 g_winMutex（12-06 退出崩溃修复），
+        // 销毁回调等到 in-flight 帧完成后才清缓存，杜绝 map/unmap 跨线程竞态
+        UnmapAllBuffers();
     }
-    UnmapAllBuffers();
     winc_ohos_detach_window();
     OH_LOG_INFO(LOG_APP, "surface destroyed (presents=%{public}llu fail=%{public}llu)",
                 static_cast<unsigned long long>(g_presentCount.load()),
@@ -388,11 +392,17 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     if (pixels == nullptr || width == 0 || height == 0) {
         return 1;
     }
-    OHNativeWindow *window = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(g_winMutex);
-        window = g_window;
-    }
+    /*
+     * 12-06 退出崩溃修复（docs/P2-进度.md Phase 4）：g_winMutex 覆盖整个呈现过程。
+     * 旧实现锁内拷贝窗口指针、锁外调用 NDK，OnSurfaceDestroyedCB（退出/销毁路径）可
+     * 在拷贝之后置空并释放 NativeWindow（XComponent 契约：回调返回后引用计数递减、
+     * 归零即释放），渲染线程拿悬垂指针调 OH_NativeWindow_NativeWindowRequestBuffer →
+     * SIGSEGV（faultlog cppcrash-...-20261206103709，崩溃线程 winc-app）。全程持锁后：
+     * 销毁回调阻塞至 in-flight 帧完成才置空（回调期间窗口仍有效），其后 present 在
+     * NULL 检查处提前返回；UnmapAllBuffers 与 FindOrMapBuffer 也因此互斥。
+     */
+    std::lock_guard<std::mutex> lock(g_winMutex);
+    OHNativeWindow *window = g_window;
     if (window == nullptr) {
         g_presentFail.fetch_add(1, std::memory_order_relaxed);
         // TEMP-DIAG: 一次性记录失败阶段（模拟器 x86_64 黑屏排查，验收后移除）
@@ -415,8 +425,28 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     }
 
     MappedBuffer *mapped = FindOrMapBuffer(buffer);
+    if (mapped == nullptr) {
+        /*
+         * 映射缓存满：窗口最小化/还原等操作会重建 buffer 队列（新 buffer 指针），
+         * 旧缓存条目不被逐出（p2b 会话 11:02 "mapped cache full" 现场）。整体失效
+         * 旧映射（持锁，无并发使用；条目另持 Reference，unmap 不影响在屏帧）后重试。
+         */
+        UnmapAllBuffers();
+        mapped = FindOrMapBuffer(buffer);
+    }
     if (mapped == nullptr || mapped->width <= 0 || mapped->height <= 0 || mapped->virAddr == nullptr) {
         g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        /*
+         * 12-10 冻屏根因修复：RequestBuffer 取出的 buffer 必须归还队列，否则每次
+         * map 失败永久占用一块队列 buffer；队列耗尽后 RequestBuffer 每次 IPC 阻塞
+         * 3s 超时返回 40601000，渲染永久冻屏（hilog 特征：DFX_BlockMonitor cost
+         * 3000 ms + RequestBuffer ret:40601000 循环）。AbortBuffer 归还；fenceFd
+         * 由本端关闭（FlushBuffer 才由系统关闭）。
+         */
+        if (fenceFd >= 0) {
+            close(fenceFd);
+        }
+        OH_NativeWindow_NativeWindowAbortBuffer(window, buffer);
         // TEMP-DIAG
         LogPresentFail("map-buffer", 0);
         return 1;
