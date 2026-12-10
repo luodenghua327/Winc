@@ -54,9 +54,12 @@ static APP_THREAD: Mutex<Option<JoinHandle<()>>> = const { Mutex::new(None) };
 /// 最近工作区兜底 set_startup_folder。
 /// v7（US5/T024）：IME 桥注入回向——ime_commit/ime_delete_left（框架通道
 /// insertText/deleteLeft → Ime::Commit / 合成 BACKSPACE）。
+/// v9（P3 系统集成批）：系统打开桥——take_open_request（open_url/
+/// open_with_default_app/reveal_in_file_manager 的 ohos 分支入队，
+/// ArkTS 轮询后经 openLink/startAbility 分派）。
 #[no_mangle]
 pub extern "C" fn winc_ohos_version() -> u32 {
-    8
+    9
 }
 
 /// 设置环境变量（如 `HOME` = ArkTS `context.filesDir`）。须在
@@ -400,4 +403,35 @@ pub extern "C" fn winc_ohos_set_startup_folder(path: *const c_char) -> i32 {
         }
     }
     0
+}
+
+// ===================== 系统打开桥（P3 系统集成批） =====================
+
+/// 轮询待处理的系统打开请求（ArkTS，建议 ~300ms，一次一条）。
+/// 队列在 [`winc_app::ohos`]（`system.rs` 四个打开入口的 ohos 分支入队，
+/// 容量 16 丢最旧）。与 pick 请求槽不同：取出即消费（无结果回投）。
+/// `out_kind`：0=链接（http/https/mailto → 默认应用）、1=文件（默认应用打开）、
+/// 2=定位（文件管理器中显示，`out_target` 传原文件路径，父目录由 ArkTS 推导）；
+/// `out_target`：UTF-8 NUL 结尾的目标（URL 或本地路径）。出参无效时不消费。
+/// 返回 1 = 有请求（出参已填好），0 = 无待处理请求/参数为空。
+#[no_mangle]
+pub extern "C" fn winc_ohos_take_open_request(
+    out_kind: *mut u32,
+    out_target: *mut c_char,
+    out_target_len: usize,
+) -> u32 {
+    if out_kind.is_null() || out_target.is_null() || out_target_len == 0 {
+        return 0;
+    }
+    let Some((kind, target)) = winc_app::ohos::poll_open_request() else {
+        return 0;
+    };
+    let bytes = target.as_bytes();
+    let fill = bytes.len().min(out_target_len - 1);
+    unsafe {
+        *out_kind = kind.code();
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), out_target.cast::<u8>(), fill);
+        *out_target.add(fill) = 0;
+    }
+    1
 }

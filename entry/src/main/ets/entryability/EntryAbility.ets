@@ -1,6 +1,7 @@
 import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
+import { AbilityContextStore } from './AbilityContextStore';
 
 const DOMAIN = 0x0000;
 
@@ -16,6 +17,10 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     // Main window is created, set main page for this ability
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageCreate');
+
+    // P3 系统集成批：注入 UIAbilityContext（Index.ets 系统打开桥的
+    // openLink/startAbility 需要；getHostContext 只暴露基类 Context）
+    AbilityContextStore.set(this.context);
 
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {

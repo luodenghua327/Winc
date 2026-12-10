@@ -1,11 +1,12 @@
 /*
- * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v8）。
+ * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v9）。
  * 与 winc-ohos/src/lib.rs 中 #[no_mangle] pub extern "C" 函数一一对应，
  * 增删接口时两侧必须同步修改。
  *
  * v5 起胶水层承载真实 winc-app，v6 增加文件面板通道（US2/T015），
  * v7 增加 IME 桥注入回向（US5/T024），
- * v8 增加修饰键直接同步（焦点/失焦复位卡键，P2 终端批）。
+ * v8 增加修饰键直接同步（焦点/失焦复位卡键，P2 终端批），
+ * v9 增加系统打开桥（P3 系统集成批：链接/文件/定位 → openLink/startAbility）。
  * 启动时序（napi_init.cpp / xcomp.cpp）：
  *   1. winc_ohos_set_env("HOME", context.filesDir)
  *   2. winc_ohos_set_present_fn(winc_ohos_present_frame)   // xcomp.cpp 实现
@@ -117,6 +118,21 @@ uint32_t winc_ohos_take_pick_request(uint32_t *out_panel, char *out_name, size_t
 int32_t winc_ohos_pick_result(const char *path);
 int32_t winc_ohos_pick_failed(const char *message);
 int32_t winc_ohos_set_startup_folder(const char *path);
+
+/*
+ * 系统打开桥（P3 系统集成批，ArkTS ~300ms 轮询，一次一条，取出即消费）。
+ * 请求由 winc-app system.rs 四个打开入口（open_url/open_with_default_app/
+ * open_in_browser/reveal_in_file_manager）的 ohos 分支入队（winc_app::ohos，
+ * 容量 16 丢最旧）；入队即 Ok，真实成败由 ArkTS 侧承接。
+ *
+ * take_open_request（出参无效时不消费）：
+ *   out_kind:   0=链接（http/https/mailto → openLink/默认应用）
+ *               1=文件（startAbility viewData 用默认应用打开）
+ *               2=定位（文件管理器中显示；out_target 为原文件路径，父目录由 ArkTS 推导）
+ *   out_target: UTF-8 NUL 结尾的目标（URL 或本地路径）
+ *   返回 1 = 有请求（出参已填好）；0 = 无待处理请求/参数为空
+ */
+uint32_t winc_ohos_take_open_request(uint32_t *out_kind, char *out_target, size_t out_target_len);
 
 #ifdef __cplusplus
 }

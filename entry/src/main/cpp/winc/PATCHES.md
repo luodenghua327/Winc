@@ -325,3 +325,38 @@ X11/Wayland 后端，设备无 X11，`Clipboard::new()` 失败 → 读恒 `None`
 | winc-app/src/app/editor/clipboard.rs | `text()`/`html()`/`set_text()` 三方法 not(test) 臂分裂为 ohos（走 clipboard_ohos）与非 ohos（arboard 原路径）；`set_primary()` 加 ohos 臂（返回 false：PRIMARY 选区是 X11 特有概念，ohos 无此概念） | 最小接缝；图片/文件/PRIMARY 的 arboard 调用点不动（ohos 上失败降级不变）；桌面平台编译产物不变 |
 | winc-app/src/keymap/presets.rs | 新增 cfg 常量 `TERMINAL_PASTE_LINUX`（ohos/测试为 `["ctrl+v", "ctrl+shift+v", "shift+insert"]`，其余 `["ctrl+shift+v", "shift+insert"]`），`COMMON_LINUX` 表 TerminalPaste 行 pc 列改用该常量；新增宿主单测 `terminal_paste_linux_ohos_includes_ctrl_v`（三键存在 + 全部可解析） | ohos 剪贴板服务只对"前台窗口近期收到真实纯 Ctrl+V 按键手势"的读取消权限校验（`IsCtrlVProcess`，真机证据 2026-12-11 03:24 放行 / 02:37 拒绝），`ctrl+shift+v` 不构成手势；绑纯 `ctrl+v` 让按键注册手势后读取放行，终端上下文中该 Terminal 作用域绑定使 Global 的编辑器 Paste 让位（`lookup_allowed` 的 `owned` 规则）。桌面 Linux 保持上游"单按 ctrl+v 留给终端里的程序"行为，编译产物不变 |
 
+## P3 系统打开桥（2026-12-11）
+
+xdg-open 在 ohos 不存在（spawn ENOENT，os error 2），54 处 open 调用点经
+`system.rs` 的四个入口（open_url/open_with_default_app/open_in_browser/
+reveal_in_file_manager）全部落空。改为「系统打开桥」：ohos 分支入队
+（fire-and-forget，无回投），胶水层轮询交 ArkTS 分派（openLink /
+startAbility viewData），真实成败由 ArkTS 侧 hilog + toast 承接。
+入队即 `Ok`：调用点多为忽略返回值，语义变化可接受；桥契约见
+cpp/render_bridge.h v9。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/ohos.rs | 新增系统打开桥队列：`OpenKind`（Url/File/Reveal + C ABI 编码）、`OPEN_QUEUE_CAP`（16，满丢最旧静默——模块宿主 test 也编译，不引 hilog 依赖）、`OPEN_REQUESTS: Mutex<VecDeque<(OpenKind, String)>>`、`put_open_request`（**pub(crate)**，仅 system.rs 调用）、`poll_open_request`（pub，胶水层消费）；单测 `open_queue_fifo_and_cap`（空队/FIFO/容量截断，单测试函数防静态队列并行干扰） | 与 pick 槽同层落点；VecDeque 队列而非单槽：链接可能连点；取出即消费（无结果回投，与 pick 槽的「轮询只读」语义不同） |
+| winc-app/src/system.rs | 四个入口各插 `#[cfg(target_env = "ohos")]` 早退分支（`put_open_request` 后 `return Ok(())`；ensure_local/openable_url 校验保留在前），函数加 `#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]`；`reveal_in_file_manager` 文档注释补 ohos 路径说明 | xdg-open/D-Bus 在 ohos 均不存在；`#[cfg]` 块而非运行时 `cfg!()`：宿主非 test 构建无 `crate::ohos` 模块；cfg_attr 放行分支后的桌面死代码（winc.rs:1214 先例） |
+
+## P3-D 文件监视取证（2026-12-11）：缺陷不复现，无代码改动
+
+真机缺陷报障「应用打开的文件被其它应用修改后不同步/无重载提示」取证：TEMP 探针
+（winc-app 监视链路四点 hilog，本批结束已整体移除，无残留）+ 真机分组测试。
+**结论：全链路正常，缺陷不复现**——inotify（notify `RecommendedWatcher`）在
+hmdfs（`/storage/Users`）上建立成功（`reliable=true`）且对跨应用写正常回事件：
+终端自写（06:39:06 wake→take paths=1）、文件管理器跨应用新建（06:39:47/50）、
+工作区已打开文档外部改写自动刷新（06:40:07/09，wake 在写入时刻而非获焦时刻，
+排除 focus 检查掩盖）均通过，无需 PollWatcher 兜底。证据
+`docs/tests/evidence/20261211-062500-p3-watch/`。
+
+附带结论（无代码改动，供测试与文档参考）：
+- Ctrl+O 在默认 IDEA 预设下无 OpenFile 绑定是**上游正确行为**（仅 VS Code 表有
+  `ctrl+o`），打开文件走菜单「文件→打开…」或命令面板；非 ohos 缺陷。
+- 独立文件（无工作区）本就不走 watcher：靠窗口获焦 `check_disk` 同步（P1 T021
+  路径）；`extra_watchers` 只覆盖工作区附加目录与展开的符号链接。
+- uinput 注入的组合键修饰键状态对 `GetKeyEventModifierKeyStates` 不可见
+  （raw=0），被 xcomp.cpp 的 modifiers heal 误清——只影响测试注入，真键盘正常；
+  设备场景脚本注入组合键（如 Ctrl+O）会失效，需用真键盘或单键注入。
+

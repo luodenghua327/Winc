@@ -37,9 +37,21 @@ pub fn reveal_label() -> &'static str {
 /// # Errors
 ///
 /// 无法启动系统的打开命令（`open`、`rundll32`、`xdg-open`）时返回 `io::Error`。
+#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]
 pub fn open_with_default_app(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    // P3 系统集成批：ohos 没有 xdg-open（spawn ENOENT，真机取证），经系统打开桥
+    // 由 ArkTS `startAbility`（`ohos.want.action.viewData`）打开；入队即 `Ok`，
+    // 真实成败由 ArkTS 侧承接（hilog/提示）。
+    #[cfg(target_env = "ohos")]
+    {
+        crate::ohos::put_open_request(
+            crate::ohos::OpenKind::File,
+            path.to_string_lossy().into_owned(),
+        );
+        return Ok(());
+    }
     if cfg!(target_os = "macos") {
         spawn(Command::new("open").arg(path))
     } else if cfg!(windows) {
@@ -65,10 +77,21 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
 /// # Errors
 ///
 /// 路径不在本机、无法启动应用，或者只能退回的默认应用正是本程序时返回 `io::Error`。
+#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]
 pub fn open_in_browser(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
     if cfg!(test) {
+        return Ok(());
+    }
+    // P3 系统集成批：ohos 无 xdg 系列浏览器探测（system/browser.rs 是 Linux 桌面的），
+    // 经系统打开桥用默认应用打开本地 HTML（浏览器或注册了 .html 的应用）。
+    #[cfg(target_env = "ohos")]
+    {
+        crate::ohos::put_open_request(
+            crate::ohos::OpenKind::File,
+            path.to_string_lossy().into_owned(),
+        );
         return Ok(());
     }
     #[cfg(target_os = "macos")]
@@ -118,12 +141,20 @@ pub fn openable_url(url: &str) -> bool {
 ///
 /// - 协议不在 [`URL_SCHEMES`] 中时返回 `io::ErrorKind::PermissionDenied`。
 /// - 无法启动系统的打开命令时返回 `io::Error`。
+#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]
 pub fn open_url(url: &str) -> io::Result<()> {
     if !openable_url(url) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             winc_i18n::t!("common-link-scheme-not-allowed"),
         ));
+    }
+    // P3 系统集成批：ohos 经系统打开桥由 ArkTS `UIAbilityContext.openLink`
+    // （http/https → 默认浏览器，mailto → 邮件应用）打开。
+    #[cfg(target_env = "ohos")]
+    {
+        crate::ohos::put_open_request(crate::ohos::OpenKind::Url, url.to_owned());
+        return Ok(());
     }
     open_with_default_app(Path::new(url))
 }
@@ -278,14 +309,27 @@ pub fn move_to_trash(path: &Path) -> io::Result<()> {
 ///
 /// Windows 上经 shell 的 `SHOpenFolderAndSelectItems`，macOS 以外的 Unix 平台上经 D-Bus 的
 /// `org.freedesktop.FileManager1` 接口；失败时只打开所在的目录。`path` 不存在时打开其父目录。
+/// ohos 上经系统打开桥（P3）：ArkTS 用系统文件管理器打开所在目录。
 ///
 /// # Errors
 ///
 /// 无法启动系统的文件管理器命令或创建后台线程时返回 `io::Error`；后台的 D-Bus 调用与 shell
 /// 调用不报告错误。
+#[cfg_attr(target_env = "ohos", allow(unreachable_code, unused_variables))]
 pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
     // 交给本机的程序，只接受本机路径：远端主机上的文件无法由本机的程序打开。
     winc_backend::ensure_local(path)?;
+    // P3 系统集成批：ohos 没有 D-Bus FileManager1 也没有 xdg-open，经系统打开桥由
+    // ArkTS 打开所在目录（系统文件管理器）。传原文件路径：ArkTS 侧推导父目录，
+    // 目标不存在时按父目录降级（与桌面「失败时只打开所在目录」语义对齐）。
+    #[cfg(target_env = "ohos")]
+    {
+        crate::ohos::put_open_request(
+            crate::ohos::OpenKind::Reveal,
+            path.to_string_lossy().into_owned(),
+        );
+        return Ok(());
+    }
     if path.symlink_metadata().is_err() {
         let folder = path.parent().unwrap_or(path);
         return open_with_default_app(folder);

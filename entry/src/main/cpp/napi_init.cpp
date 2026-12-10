@@ -313,6 +313,37 @@ static napi_value PickFailed(napi_env env, napi_callback_info info)
     return Int32Value(env, 0);
 }
 
+/*
+ * ===================== 系统打开桥（P3 系统集成批） =====================
+ */
+
+/*
+ * takeOpenRequest() -> WincOpenRequest | null
+ * - kind: 0=链接（openLink/默认应用） 1=文件（viewData 默认应用） 2=定位（文件管理器）
+ * - target: URL 或本地路径（定位时为原文件路径，父目录由 ArkTS 推导）
+ * - null = 无待处理请求（ArkTS 定时轮询，~300ms；一次一条，取出即消费）
+ */
+static napi_value TakeOpenRequest(napi_env env, napi_callback_info info)
+{
+    uint32_t kind = 0;
+    char target[4096] = {0};
+    if (winc_ohos_take_open_request(&kind, target, sizeof(target)) == 0) {
+        napi_value result = nullptr;
+        napi_get_null(env, &result);
+        return result;
+    }
+    OH_LOG_INFO(LOG_APP, "takeOpenRequest kind=%{public}u target=%{public}s", kind, target);
+    napi_value result = nullptr;
+    napi_create_object(env, &result);
+    napi_value kindValue = nullptr;
+    napi_create_uint32(env, kind, &kindValue);
+    napi_set_named_property(env, result, "kind", kindValue);
+    napi_value targetValue = nullptr;
+    napi_create_string_utf8(env, target, NAPI_AUTO_LENGTH, &targetValue);
+    napi_set_named_property(env, result, "target", targetValue);
+    return result;
+}
+
 /* ===================== IME 桥（US5，T024） ===================== */
 
 /* imeAllowed() -> boolean：winc-app 当前是否允许 IME 输入（takes_text 门控）。
@@ -426,6 +457,7 @@ static napi_value Init(napi_env env, napi_value exports)
         {"takePickRequest", nullptr, TakePickRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"pickResult", nullptr, PickResult, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"pickFailed", nullptr, PickFailed, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"takeOpenRequest", nullptr, TakeOpenRequest, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"fsProbe", nullptr, FsProbe, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"activateUri", nullptr, ActivateUri, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"imeAllowed", nullptr, ImeAllowed, nullptr, nullptr, nullptr, napi_default, nullptr},

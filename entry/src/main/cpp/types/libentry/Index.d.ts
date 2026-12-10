@@ -11,6 +11,17 @@ export interface WincPickRequest {
 }
 
 /**
+ * 待处理的系统打开请求（takeOpenRequest 轮询取得，P3 系统集成批；
+ * kind：0=链接（openLink） 1=文件（viewData 默认应用） 2=定位（文件管理器中显示，
+ * target 为原文件路径，父目录由 ArkTS 推导）；null = 无待处理请求）。
+ * 取出即消费（fire-and-forget，无回投）。
+ */
+export interface WincOpenRequest {
+  kind: number;
+  target: string;
+}
+
+/**
  * 启动真实 winc-app（P1）。
  * @param density display.densityPixels（鼠标 vp 坐标换物理像素）
  * @param filesDir context.filesDir（作为 HOME，配置/状态落应用沙箱）
@@ -45,6 +56,13 @@ export const pickResult: (path: string | null) => number;
 
 /** 回投失败与原因（Picker 异常/无法弹出的降级路径） */
 export const pickFailed: (message: string) => number;
+
+/**
+ * 轮询待处理的系统打开请求（~300ms，一次一条取出即消费；P3 系统集成批）。
+ * winc 侧 system.rs 四个打开入口的 ohos 分支入队（替代 xdg-open），
+ * 真实成败由 ArkTS 侧承接（hilog + toast），无回投。
+ */
+export const takeOpenRequest: () => WincOpenRequest | null;
 
 /**
  * 诊断（T017）：应用进程内 stat + read_dir `path`。

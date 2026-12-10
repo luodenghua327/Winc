@@ -13,6 +13,17 @@
 // setStartupFolder 传入——仅当 winc 原生状态（HOME=filesDir 下）无上次现场时
 // 兜底打开。授权持久化失败不阻断本次会话（select 的临时授权仍有效），下次启动降级重选。
 //
+// 系统打开桥（P3 系统集成批）：winc 侧 open_url/open_with_default_app/
+// open_in_browser/reveal_in_file_manager 的 ohos 分支入队（替代 xdg-open，
+// 真机 ENOENT）→ 本页 ~300ms 轮询 takeOpenRequest → kind 分派：
+// 0=链接 openLink（http/https/mailto 白名单在 Rust 侧已过）；1=文件
+// startAbility viewData（默认应用；URI 走 canonical 形式 fileUriOf + 临时读
+// 授权 flag——v1 裸 file:// 空权威段接收方解析失败）；2=定位（PC 文件管理
+// filemanager://openDirectory 深链，目录经 parameters.fileUri 传入——v1 的
+// viewData 目录 URI 不匹配其技能表，弹选择框且不定位）。入队即 Ok
+// （fire-and-forget，无回投），真实成败本页 hilog + toast 承接。
+// 上下文取 AbilityContextStore（getHostContext 只有基类）。
+//
 // IME 桥（US5，T024）：系统输入法框架自定义编辑通道（T023 双 spike 定论，
 // plan.md D6 升级条款）。InputMethodController.attachWithUIContext 绑定本窗口为
 // 输入法客户端（无编辑框依赖），on('insertText')/on('deleteLeft') →
@@ -23,19 +34,33 @@
 // 静默吊销绑定（无回调，T023 实证），onPageShow 强制重建兜底。预编辑由输入法
 // 自有候选面板内联显示（setPreviewText 通道本机华为输入法从不触发，平台约束）。
 import { startApp, appRunning, getVersion, setStartupFolder, takePickRequest, pickResult,
-  pickFailed, fsProbe, activateUri, imeAllowed, takeImeCursorArea, imeCommit, imeDeleteLeft,
-  imeEnter, WincStatusInfo, WincPickRequest } from 'libentry.so';
+  pickFailed, takeOpenRequest, fsProbe, activateUri, imeAllowed, takeImeCursorArea, imeCommit,
+  imeDeleteLeft, imeEnter, WincStatusInfo, WincPickRequest, WincOpenRequest } from 'libentry.so';
 import { display, window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileShare, fileUri } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { inputMethod } from '@kit.IMEKit';
+import { Want, common, wantConstant, OpenLinkOptions } from '@kit.AbilityKit';
+import { AbilityContextStore } from '../entryability/AbilityContextStore';
 
 // P0 Spike 测试面板：默认关闭（真机诊断需要时打开）
 const ENABLE_DEBUG_PANEL: boolean = false;
 // 文件面板请求轮询间隔（ms）
 const PICK_POLL_INTERVAL_MS: number = 300;
+// 系统打开请求轮询间隔（ms，P3 系统集成批）
+const OPEN_POLL_INTERVAL_MS: number = 300;
+// 系统打开桥 kind 编码（render_bridge.h；与 Rust OpenKind::code 一致）
+const OPEN_KIND_URL: number = 0;
+const OPEN_KIND_FILE: number = 1;
+const OPEN_KIND_REVEAL: number = 2;
+// 用默认应用查看数据的 Want action（wantConstant.ACTION_VIEW_DATA 的值；
+// 常量本体 API 9 起废弃不再导出，action 字符串仍是系统标准）
+const WANT_ACTION_VIEW_DATA: string = 'ohos.want.action.viewData';
+// PC 文件管理的「打开目录」深链（真机 bm dump：com.huawei.hmos.filemanager
+// MainAbility 注册 viewData + scheme=filemanager host=openDirectory）
+const FM_OPEN_DIRECTORY_LINK: string = 'filemanager://openDirectory';
 // IME 桥轮询间隔（ms）：imeAllowed 门控 + 光标区消费（T024）
 const IME_POLL_INTERVAL_MS: number = 250;
 // 最近授权工作区的 dataPreferences 存储
@@ -54,6 +79,9 @@ struct Index {
   // 面板互斥：Picker 弹出期间不再取新请求（同槽至多一个请求，双保险）
   private pickBusy: boolean = false;
   private pickPollTimer: number = -1;
+  // 系统打开桥轮询定时器（P3）：fire-and-forget 分派，无需 busy 互斥
+  // （并发 openLink/startAbility 各自独立，连点链接也只是多开几个目标）
+  private openPollTimer: number = -1;
   // T024 IME 桥：框架通道控制器与挂载状态。attach/detach 由轮询驱动
   // （imeAllowed = winc takes_text 门控）；系统面板抢焦点静默吊销绑定后
   // 由 onPageShow 强制重建（先 detach 再 attach，监听器 off→on 防双投）
@@ -117,6 +145,10 @@ struct Index {
     this.pickPollTimer = setInterval((): void => {
       this.pollPickRequest();
     }, PICK_POLL_INTERVAL_MS);
+    // P3 系统集成批：系统打开请求轮询（链接/文件/定位 → openLink/startAbility）
+    this.openPollTimer = setInterval((): void => {
+      this.pollOpenRequest();
+    }, OPEN_POLL_INTERVAL_MS);
     // US5/T024：IME 桥轮询（门控 + 光标区；挂载在编辑区可输入时自然发生）
     this.imePollTimer = setInterval((): void => {
       this.pollImeBridge();
@@ -130,6 +162,10 @@ struct Index {
     if (this.pickPollTimer >= 0) {
       clearInterval(this.pickPollTimer);
       this.pickPollTimer = -1;
+    }
+    if (this.openPollTimer >= 0) {
+      clearInterval(this.openPollTimer);
+      this.openPollTimer = -1;
     }
     if (this.imePollTimer >= 0) {
       clearInterval(this.imePollTimer);
@@ -553,6 +589,108 @@ struct Index {
     } catch (error) {
       const err = error as BusinessError;
       hilog.warn(0x0057, 'winc.p1', 'persistPermission degraded: %{public}d %{public}s', err.code, err.message);
+    }
+  }
+
+  // ===================== 系统打开桥（P3 系统集成批） =====================
+
+  private pollOpenRequest(): void {
+    const request: WincOpenRequest | null = takeOpenRequest();
+    if (request === null) {
+      return;
+    }
+    this.dispatchOpen(request);
+  }
+
+  /** 按请求 kind 分派：0=链接 openLink；1=文件 viewData 默认应用；2=定位推父目录。 */
+  private async dispatchOpen(request: WincOpenRequest): Promise<void> {
+    // getHostContext() 只暴露基类 Context（openLink/startAbility 不可见），
+    // 取 EntryAbility 注入的强类型上下文
+    const context: common.UIAbilityContext | null = AbilityContextStore.get();
+    if (context === null) {
+      hilog.error(0x0057, 'winc.p1', 'dispatchOpen no UIAbilityContext, drop kind=%{public}d', request.kind);
+      this.openFailedToast(request.target);
+      return;
+    }
+    try {
+      if (request.kind === OPEN_KIND_URL) {
+        // http/https/mailto（Rust 侧 URL_SCHEMES 白名单已过滤）→ 默认应用
+        await context.openLink(request.target);
+      } else if (request.kind === OPEN_KIND_FILE) {
+        // v1 真机教训：裸 file://<路径>（空权威段）接收方解析不了（拉对应用但打开
+        // 失败）；必须走系统 canonical URI（见 fileUriOf）+ 临时读授权 flag
+        await this.viewData(context, this.fileUriOf(request.target));
+      } else if (request.kind === OPEN_KIND_REVEAL) {
+        // v1 真机教训：viewData 目录 URI 不匹配 PC 文件管理（其 file 技能只注册
+        // 压缩包类型），弹「选择打开方式」且不定位。官方入口是 filemanager://
+        // openDirectory 深链（FAQ faqs-ability-116），目录经 parameters.fileUri 传入
+        const parent: string = this.parentDirOf(request.target);
+        const dirUri: string = this.fileUriOf(parent !== '' ? parent : request.target);
+        const options: OpenLinkOptions = {
+          appLinkingOnly: false,
+          parameters: { 'fileUri': dirUri }
+        };
+        hilog.info(0x0057, 'winc.p1', 'dispatchOpen reveal dirUri=%{public}s', dirUri);
+        await context.openLink(FM_OPEN_DIRECTORY_LINK, options);
+      } else {
+        hilog.warn(0x0057, 'winc.p1', 'dispatchOpen unknown kind=%{public}d', request.kind);
+      }
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.error(0x0057, 'winc.p1', 'dispatchOpen kind=%{public}d failed: %{public}d %{public}s',
+        request.kind, err.code, err.message);
+      this.openFailedToast(request.target);
+    }
+  }
+
+  /**
+   * 真实路径 → 系统文件 URI（跨应用 canonical 形式）。
+   * 公共目录（/storage/…，如工作区 /storage/Users/…）：`file://docs` + 路径——
+   * picker select/activateUri 同源格式（T015/T017 真机实证）；权威段 docs 是
+   * 公共目录文件类 URI 的系统约定，不能省（v1 裸 file:// 空权威段接收方解析失败）。
+   * 其余（应用沙箱，如 HOME=filesDir）：getUriFromPath → file://<bundleName>/…
+   * （目标应用经 FLAG_AUTH_READ_URI_PERMISSION 临时授权可读）。失败兜底裸拼。
+   */
+  private fileUriOf(path: string): string {
+    try {
+      if (path.startsWith('/storage/')) {
+        return `file://docs${path}`;
+      }
+      return fileUri.getUriFromPath(path);
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.warn(0x0057, 'winc.p1', 'fileUriOf failed: %{public}d %{public}s', err.code, err.message);
+      return `file://${path}`;
+    }
+  }
+
+  /** startAbility viewData：系统按 URI 选默认应用查看；带临时读授权（沙箱文件必需）。 */
+  private async viewData(context: common.UIAbilityContext, uri: string): Promise<void> {
+    const want: Want = {
+      action: WANT_ACTION_VIEW_DATA,
+      uri: uri,
+      flags: wantConstant.Flags.FLAG_AUTH_READ_URI_PERMISSION
+    };
+    await context.startAbility(want);
+  }
+
+  /** 取路径的父目录（定位请求推目录用）；无父目录返回空串。 */
+  private parentDirOf(path: string): string {
+    const slash: number = path.lastIndexOf('/');
+    return slash > 0 ? path.substring(0, slash) : '';
+  }
+
+  /** 打开失败的可见反馈（Rust 侧已按 Ok 返回，成败由本页承接）。 */
+  private openFailedToast(target: string): void {
+    // promptAction.showToast（模块级）API 18 起废弃 → UIContext.getPromptAction()
+    try {
+      this.getUIContext().getPromptAction().showToast({
+        message: `无法打开：${target}`,
+        duration: 2500
+      });
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.warn(0x0057, 'winc.p1', 'openFailedToast failed: %{public}d %{public}s', err.code, err.message);
     }
   }
 

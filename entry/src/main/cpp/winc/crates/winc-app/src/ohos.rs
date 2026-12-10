@@ -10,8 +10,15 @@
 //! - [`pick_result`]/[`pick_failed`]：消费请求，结果经窗口代理回投
 //!   `UserEvent::Picked`/`PickFailed`，下游 `on_picked`/`save_picked` 与其他平台零差别；
 //! - [`put_startup_folder`]/[`take_startup_folder`]：最近授权工作区的兜底恢复（T016，
-//!   ArkTS dataPreferences 持久化；原生现场优先，无现场时才消费）。
+//!   ArkTS dataPreferences 持久化；原生现场优先，无现场时才消费）；
+//! - [`put_open_request`]/[`poll_open_request`]：系统打开桥（P3 系统集成批）——
+//!   `system.rs` 的 `open_url`/`open_with_default_app`/`reveal_in_file_manager`/
+//!   `open_in_browser` 在 ohos 上没有 xdg-open 可 spawn（ENOENT），改为入队由
+//!   ArkTS 轮询后经 `UIAbilityContext.openLink`（链接）或 `startAbility`
+//!   （`ohos.want.action.viewData`，文件/目录）分派。单向 fire-and-forget：
+//!   无结果回投，入队即 `Ok`，真实成败由 ArkTS 侧 hilog/提示承接。
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -115,6 +122,51 @@ pub fn take_startup_folder() -> Option<PathBuf> {
     locked(&STARTUP_FOLDER).take()
 }
 
+/// 系统打开请求的形态：ArkTS 侧的分派依据（render_bridge.h：0=链接、1=文件、2=定位）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenKind {
+    /// 用系统默认应用打开链接（http/https/mailto → 浏览器/邮件应用）。
+    Url,
+    /// 用系统默认应用打开本地文件（`ohos.want.action.viewData`）。
+    File,
+    /// 在系统文件管理器中显示（打开所在目录；目标传原文件路径，父目录由 ArkTS 推导）。
+    Reveal,
+}
+
+impl OpenKind {
+    /// C ABI 的形态编码（render_bridge.h）。
+    pub fn code(self) -> u32 {
+        match self {
+            OpenKind::Url => 0,
+            OpenKind::File => 1,
+            OpenKind::Reveal => 2,
+        }
+    }
+}
+
+/// 打开请求队列的最大长度（个）。
+///
+/// ArkTS ~300ms 轮询一条，正常消费速度远高于产生速度；上限只是轮询停摆时的兜底，
+/// 超出时丢弃最旧的请求（静默——本模块在宿主测试下编译，不引 hilog 依赖）。
+const OPEN_QUEUE_CAP: usize = 16;
+
+/// 待 ArkTS 处理的系统打开请求（FIFO；见模块文档的"系统打开桥"段）。
+static OPEN_REQUESTS: Mutex<VecDeque<(OpenKind, String)>> = const { Mutex::new(VecDeque::new()) };
+
+/// 把一次系统打开请求入队（`system.rs` 四个入口的 ohos 分支，仅本 crate 调用）。
+pub(crate) fn put_open_request(kind: OpenKind, target: String) {
+    let mut queue = locked(&OPEN_REQUESTS);
+    if queue.len() >= OPEN_QUEUE_CAP {
+        queue.pop_front();
+    }
+    queue.push_back((kind, target));
+}
+
+/// 弹出最早的待处理打开请求（胶水层 `winc_ohos_take_open_request`，每次一条）。
+pub fn poll_open_request() -> Option<(OpenKind, String)> {
+    locked(&OPEN_REQUESTS).pop_front()
+}
+
 /// 中毒的锁不致命：槽里的请求可能不完整，但结构本身仍可用。
 fn locked<T>(slot: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -196,5 +248,48 @@ mod tests {
         assert_eq!(take_startup_folder(), None, "只消费一次");
         put_startup_folder(PathBuf::from("/data/restore"));
         assert_eq!(take_startup_folder(), Some(PathBuf::from("/data/restore")));
+    }
+
+    /// P3 系统打开桥队列：FIFO 出队 + 容量截断（丢最旧）。
+    ///
+    /// 单个测试函数覆盖全部行为（静态队列被同模块测试并行访问会互相干扰）：
+    /// 1. 空队列出 `None`；
+    /// 2. 先入先出，出尽后回 `None`；
+    /// 3. 队列满（[`OPEN_QUEUE_CAP`]）后再入队丢最旧，尾部的最新请求保留。
+    #[test]
+    fn open_queue_fifo_and_cap() {
+        // 1. 空队列。
+        assert_eq!(poll_open_request(), None);
+        // 2. FIFO。
+        put_open_request(OpenKind::Url, "https://example.com".into());
+        put_open_request(OpenKind::File, "/storage/Users/a.rs".into());
+        assert_eq!(
+            poll_open_request(),
+            Some((OpenKind::Url, "https://example.com".into()))
+        );
+        assert_eq!(
+            poll_open_request(),
+            Some((OpenKind::File, "/storage/Users/a.rs".into()))
+        );
+        assert_eq!(poll_open_request(), None, "出尽");
+        // 3. 容量截断：填满后再入队，最旧的被挤掉，最新的保留在队尾。
+        for index in 0..OPEN_QUEUE_CAP {
+            put_open_request(OpenKind::File, format!("/f{index}"));
+        }
+        put_open_request(OpenKind::Reveal, "/reveal-target".into());
+        assert_eq!(
+            poll_open_request(),
+            Some((OpenKind::File, "/f1".into())),
+            "队头的 /f0 已被挤掉"
+        );
+        for index in 2..OPEN_QUEUE_CAP {
+            assert_eq!(poll_open_request(), Some((OpenKind::File, format!("/f{index}"))));
+        }
+        assert_eq!(
+            poll_open_request(),
+            Some((OpenKind::Reveal, "/reveal-target".into())),
+            "最新请求保留在队尾"
+        );
+        assert_eq!(poll_open_request(), None);
     }
 }
