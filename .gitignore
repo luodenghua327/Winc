@@ -23,3 +23,8 @@
 # DevEco Code 会话目录与临时取证工作区（证据整理后入库 docs/）
 /.deveco/
 **/.scratch/
+# Test evidence (scripts/README.md): runtime output, curated conclusions go to docs/
+docs/tests/evidence/
+# 宿主 cargo 门禁运行残留（check-static 生成，不入库）
+entry/src/main/cpp/winc/release/
+entry/src/main/cpp/cpui-render/Cargo.lock
