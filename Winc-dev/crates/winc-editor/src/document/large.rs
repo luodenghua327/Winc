@@ -380,6 +380,14 @@ impl LargeText {
         Some(added_chars)
     }
 
+    /// 内存中保存的内容占用的字节数：新增缓冲和片段表；磁盘上的原文不算。
+    pub(crate) fn held_bytes(&self) -> usize {
+        let pieces = self.pieces.capacity() * size_of::<Piece>();
+        let index =
+            (self.chars_before.capacity() + self.lines_before.capacity()) * size_of::<u64>();
+        self.added.capacity() + pieces + index
+    }
+
     /// 返回 `from` 到 `to`（字符偏移）之间的字节数，用于复制之前判断是否超过上限。
     pub fn byte_len(&self, from: usize, to: usize) -> u64 {
         let (a, b) = (

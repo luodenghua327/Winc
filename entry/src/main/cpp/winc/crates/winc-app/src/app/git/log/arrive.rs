@@ -244,17 +244,28 @@ impl App {
                     view,
                     ..
                 } => match view {
-                    Ok(mut view) => {
+                    Ok(prepared) => {
+                        let (mut view, review) = match prepared {
+                            Prepared::Diff(view) => (view, None),
+                            Prepared::Review(view, review) => (view, Some(review)),
+                        };
                         // 标题栏上方写明是哪个提交；侧栏仍是工作区的改动，不换成这个提交的文件。
                         view.banner = Some(winc_editor::diff_view::DiffBanner {
                             version: source.version.clone(),
                             subject: source.subject.clone(),
                             detail: source.detail.clone(),
                         });
+                        // 上一个文件的三栏审阅先交还差异，标签才能按差异标签复用。
+                        self.end_merge_review();
                         let index =
                             self.editor
                                 .show_diff_in(self.git.log.preview, &title, *view, None);
-                        self.git.log.preview = Some(self.editor.documents[index].id);
+                        let id = self.editor.documents[index].id;
+                        self.git.log.preview = Some(id);
+                        // 合并提交里两个父提交都改过的文件：放得下时改为三栏审阅。
+                        if let Some(review) = review {
+                            self.open_merge_review(*review, id);
+                        }
                         self.select_log_diff(source, file);
                         self.sync_log_files_panel();
                         self.reveal_log_files_selected();

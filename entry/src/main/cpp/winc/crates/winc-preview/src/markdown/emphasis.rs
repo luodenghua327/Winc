@@ -9,23 +9,39 @@ use pulldown_cmark::{CowStr, Event, Parser, Tag, TagEnd};
 
 use super::{delims, is_cjk, options};
 
-/// 先替换公式定界符，再处理强调，所有事件范围仍按原文的字节偏移计算。
+/// 先替换公式定界符、保护单独成行的公式，再处理强调，所有事件范围仍按原文的字节偏移计算。
 pub(super) struct Input<'a> {
-    /// 替换公式定界符后的文本，用于恢复行内文字。
+    /// 替换公式定界符、保护单独成行的公式后的文本，用于恢复行内文字。
     latex: Cow<'a, str>,
     /// 补足强调定界符方向后的文本，无需替换时为空。
     emphasis: Option<String>,
+    /// 表格里含 `|` 的公式的范围，升序（见 [`super::table_math::mask`]）。
+    formulas: Vec<Range<usize>>,
+    /// 单独成行的公式中换掉了行首字符的位置，升序（见 [`delims::protect`]）。
+    protected: Vec<usize>,
 }
 
 impl<'a> Input<'a> {
-    /// 按顺序应用公式和强调的等长替换。
+    /// 按顺序应用公式、表格里的公式和强调的等长替换。
     pub(super) fn new(text: &'a str) -> Self {
-        let latex = delims::mask(text);
-        let emphasis = mask(&latex);
-        Self { latex, emphasis }
+        let (latex, protected) = match delims::mask(text) {
+            Cow::Borrowed(text) => delims::protect(text),
+            Cow::Owned(masked) => {
+                let (latex, protected) = delims::protect(&masked);
+                (Cow::Owned(latex.into_owned()), protected)
+            }
+        };
+        let (pipes, formulas) = super::table_math::mask(&latex);
+        let emphasis = mask(pipes.as_deref().unwrap_or(&latex)).or(pipes);
+        Self {
+            latex,
+            emphasis,
+            formulas,
+            protected,
+        }
     }
 
-    /// 返回带原文字节范围的解析事件，并恢复直接借用原文的文字事件。
+    /// 返回带原文字节范围的解析事件，恢复直接借用原文的文字事件，换回公式中保护起来的字符。
     pub(super) fn events(&self) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
         let text = self.emphasis.as_deref().unwrap_or(&self.latex);
         Parser::new_ext(text, options())
@@ -36,6 +52,25 @@ impl<'a> Input<'a> {
                     && std::ptr::eq(*value, &text[range.clone()])
                 {
                     *value = &self.latex[range.clone()];
+                }
+                if let Event::InlineMath(value) = &mut event
+                    && self
+                        .formulas
+                        .binary_search_by_key(&range.start, |r| r.start)
+                        .is_ok_and(|i| self.formulas[i] == range)
+                {
+                    *value = super::table_math::content(&self.latex[range.clone()]).into();
+                }
+                let k = self.protected.partition_point(|&at| at < range.start);
+                let swapped = self.protected.get(k).is_some_and(|&at| at < range.end);
+                if swapped
+                    && let Event::Text(value)
+                    | Event::Code(value)
+                    | Event::InlineMath(value)
+                    | Event::DisplayMath(value) = &mut event
+                    && let Some(restored) = delims::unprotect(value)
+                {
+                    *value = CowStr::from(restored);
                 }
                 (event, range)
             })

@@ -424,3 +424,64 @@ fn copies_are_undone_and_redone_from_the_comparison() {
 
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// 标签菜单中与当前标签、其他标签比较（#929）：右键的就是当前标签时前一项不可用；都有路径时
+/// 同比较两个文件，左栏是当前标签或选中的标签；有一侧未命名时比较两份快照。
+#[test]
+fn a_tab_is_compared_with_the_current_tab() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    let (mut app, main) = main_open("compare-tabs");
+    let main_id = app.editor.active().unwrap().id;
+    let short = app.editor.root().unwrap().join("short.rs");
+    std::fs::write(&short, "fn short() {}\n").unwrap();
+    app.open_path(&short);
+    let short_id = app.editor.active().unwrap().id;
+    let command = MenuCommand::CompareWithActive;
+    let offered = |app: &mut App, id| {
+        app.open_context_menu(MenuTarget::Tab(id), (0.0, 0.0));
+        let found = menu_commands(app).into_iter().find(|(c, _)| *c == command);
+        app.overlays.context_menu = None;
+        found.map(|(_, enabled)| enabled)
+    };
+    assert_eq!(offered(&mut app, short_id), Some(false));
+    assert_eq!(offered(&mut app, main_id), Some(true));
+    assert_eq!(app.menu_label(command).title, "与「short.rs」比较");
+
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    app.run_menu_command(command);
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().name(), "short.rs ↔ main.rs");
+    let pair = active_view(&app).file_pair.as_ref().unwrap();
+    assert_eq!(pair.paths, [short, main]);
+
+    assert!(app.run_action(Action::NewFile));
+    let untitled = app.editor.active().unwrap().name().into_owned();
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    app.run_menu_command(command);
+    let view = active_view(&app);
+    assert_eq!(
+        (view.old.title.as_str(), view.file_pair.is_none()),
+        (untitled.as_str(), true)
+    );
+    assert_eq!(view.new.text.to_string(), MAIN);
+
+    // 当前标签是差异，不能比较：没有「与当前标签比较」，其他能比较的标签列在子菜单里（不含右键
+    // 的标签和差异标签），左栏是选中的标签。
+    let untitled_id = (app.editor.documents.iter())
+        .find(|d| d.name() == untitled)
+        .unwrap()
+        .id;
+    let indexes = [short_id, untitled_id].map(|id| app.editor.index_of(id).unwrap());
+    assert_eq!(offered(&mut app, main_id), None);
+    app.open_context_menu(MenuTarget::Tab(main_id), (0.0, 0.0));
+    let listed: Vec<usize> = (menu_commands(&app).into_iter())
+        .filter_map(|(c, _)| match c {
+            MenuCommand::CompareWithTab(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(listed, indexes);
+    app.run_menu_command(MenuCommand::CompareWithTab(indexes[0]));
+    paint(&mut app);
+    assert_eq!(app.editor.active().unwrap().name(), "short.rs ↔ main.rs");
+}

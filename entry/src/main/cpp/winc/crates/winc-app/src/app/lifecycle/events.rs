@@ -3,7 +3,8 @@
 use winc_config::WindowFrame;
 
 use super::placement::{
-    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, screens, window_position,
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, screens,
+    window_position,
 };
 use super::*;
 
@@ -47,9 +48,9 @@ impl ApplicationHandler<UserEvent> for App {
             })
         });
         let frame = cascade.or(saved);
-        let placed = frame.map(|frame| place(&frame, &screens(event_loop)));
-        let (width, height) =
-            placed.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |p| (p.width, p.height));
+        let screens = screens(event_loop);
+        let placed = frame.map_or_else(|| place_default(&screens), |f| place(&f, &screens));
+        let (width, height) = (placed.width, placed.height);
         // 建窗口之前能定下的外观；X11、Wayland 上总能定下。
         let theme = forced_theme(&self.theme_choice).or_else(|| self.system_theme());
         let mut attributes = Window::default_attributes()
@@ -58,7 +59,7 @@ impl ApplicationHandler<UserEvent> for App {
             .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
             .with_theme(theme)
             .with_visible(false);
-        if let (Some(frame), Some(placed)) = (frame, placed) {
+        if let Some(frame) = frame {
             // Windows 上窗口在遮蔽之后最大化（见下文 `show_cloaked`）。
             attributes = attributes.with_maximized(frame.maximized && cfg!(not(windows)));
             if let Some(at) = placed.position {
@@ -225,11 +226,13 @@ impl ApplicationHandler<UserEvent> for App {
             let _ = proxy.send_event(UserEvent::OfferMoveToApplications);
         }
         self.install_system_hooks();
-        // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、侧栏。
+        // 启动时恢复的目录在事件循环创建之前打开，此时才能开始监视、读取运行配置和恢复终端、
+        // 辅助栏、侧栏。
         self.watch_folder();
         self.watch_extra_folders();
         self.load_run_configs_for_window();
         self.restore_terminal_for_window();
+        self.restore_aux_for_window();
         self.restore_sidebar_for_window();
 
         // 开启「保存时格式化」时，启动后在后台预先读取用户 shell 的环境，避免第一次 `⌘S` 时等待；
@@ -258,7 +261,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         self.relayout();
-        self.ensure_caret_visible();
+        // 恢复的视口可以不包含光标；命令行指定的位置由首帧的 run_when_loaded 定位。
+        self.clamp_scroll();
 
         // 先在尚未显示（Windows 上为遮蔽）的窗口上绘制第一帧，再显示窗口，避免出现一帧白屏。
         self.redraw();
@@ -474,6 +478,10 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::HoveredFile(_) => self.hover_file(),
             WindowEvent::HoveredFileCancelled => self.end_file_hover(),
             WindowEvent::DroppedFile(path) => self.drop_file(&path),
+            #[cfg(all(unix, not(any(target_os = "macos", target_env = "ohos"))))]
+            WindowEvent::ActivationTokenDone { serial, token } => {
+                self.activation_token_done(serial, token);
+            }
             _ => {}
         }
     }
@@ -547,6 +555,7 @@ impl App {
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.remote_closed(&target),
+            UserEvent::PortForwarded(done) => self.port_forwarded(*done),
             UserEvent::RemoteShells => {
                 self.relayout();
                 self.request_redraw();
@@ -587,6 +596,7 @@ impl App {
             UserEvent::HexFetched => self.request_redraw(),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::GitRollback(paths, to) => self.git_rollback(paths, to),
+            UserEvent::GitDiscardChecked(paths) => self.git_discard_checked(paths),
             UserEvent::GitSkip => {
                 self.run_branch_command(crate::app::input::context_menu::MenuCommand::GitSkip);
             }
@@ -644,7 +654,6 @@ impl App {
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
             UserEvent::FolderItem(path) => self.open_path(&path),
-            UserEvent::NewWindow => self.new_window(None),
             // 提示框对应的窗口可能已经关闭：找不到目标窗口时不打开。
             UserEvent::FocusFolder(path) => _ = self.focus_window_with(&path),
             // 应用层在将事件分发给窗口之前已处理。
@@ -652,6 +661,7 @@ impl App {
                 let _ = answer.send(false);
             }
             UserEvent::Opened(_)
+            | UserEvent::NewWindow
             | UserEvent::UpdateFound(_)
             | UserEvent::UpdateTick
             | UserEvent::UpdateState(_)
@@ -727,6 +737,10 @@ impl App {
                     self.run_menu_command(command);
                 }
             }
+            #[cfg(target_os = "macos")]
+            UserEvent::CommandMenu(tag) => self.run_command_menu(tag),
+            #[cfg(not(target_os = "macos"))]
+            UserEvent::CommandMenu(_) => {}
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::DeleteTheme(path) => self.delete_theme(&path),
             UserEvent::Formatted => self.poll_formatting(),

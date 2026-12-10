@@ -107,8 +107,8 @@ impl SettingsPage {
         };
         match self {
             SettingsPage::General => {
-                // 「关闭窗口后退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
-                let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose];
+                // 「随最后一个窗口退出」只在 macOS 上列出：其他平台上关闭最后一个窗口总是退出。
+                let mut saving = vec![S::AutoSave, S::HotExit, S::ConfirmClose, S::CloseWhenEmpty];
                 if cfg!(target_os = "macos") {
                     saving.push(S::QuitOnLastWindowClose);
                 }
@@ -258,13 +258,19 @@ impl SettingsPage {
             SettingsPage::Files => vec![
                 group(
                     t!("settings-group-tabs"),
-                    vec![S::PreviewOnClick, S::CloseTabOnDoubleClick, S::FullTabNames],
+                    vec![
+                        S::PreviewOnClick,
+                        S::CloseTabOnDoubleClick,
+                        S::NewFileOnDoubleClick,
+                        S::FullTabNames,
+                    ],
                 ),
                 group(t!("settings-group-opening"), vec![S::DropFolder]),
                 group(
                     t!("settings-group-sidebar"),
                     vec![
                         S::TreeSortOrder,
+                        S::TreeDetails,
                         S::FilesExclude,
                         S::CompactFolders,
                         S::AutoReveal,
@@ -285,6 +291,7 @@ impl SettingsPage {
                         S::TextWidth,
                         S::SplitPreviewPosition,
                         S::MarkdownLineNumbers,
+                        S::MarkdownStrictBreaks,
                         S::MarkdownOutline,
                         S::MarkdownDrag,
                         S::RemoteImages,
@@ -313,6 +320,7 @@ impl SettingsPage {
                     S::TerminalCopyOnSelect,
                     S::TerminalRightClick,
                     S::TerminalConfirmClose,
+                    S::TerminalRestoreOutput,
                     S::TerminalApplicationPriority,
                 ];
                 // 其他平台的 Alt 一律视为 Meta，不列出该项。
@@ -427,7 +435,13 @@ impl SettingsPage {
                 vec![
                     group(
                         t!("settings-group-on-save"),
-                        vec![S::FormatOnSave, S::FixOnSave, S::SkipOnSave],
+                        vec![
+                            S::TrimTrailingWhitespace,
+                            S::InsertFinalNewline,
+                            S::FormatOnSave,
+                            S::FixOnSave,
+                            S::SkipOnSave,
+                        ],
                     ),
                     // 没有列出的语言时只有「添加语言…」，直接跟在组标题下面。
                     group(
@@ -441,9 +455,9 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::LanguageServices => {
-                let servers = listed.lsp.iter().map(|&id| S::LspCommand(id));
+                let servers = listed.lsp.iter().map(|&(id, slot)| S::LspCommand(id, slot));
                 vec![
-                    plain(vec![S::LspAutoStart]),
+                    plain(vec![S::LspAutoStart, S::LspInlayHints]),
                     // 与格式化页相同：没有列出的语言时只有「添加语言…」。
                     group(
                         t!("settings-section-lsp-servers"),
@@ -487,9 +501,11 @@ impl Setting {
             S::Language | S::RestoreFolder | S::NewFileOnStartup | S::RestoreWindow => {
                 SettingsPage::General
             }
-            S::AutoSave | S::HotExit | S::ConfirmClose | S::QuitOnLastWindowClose => {
-                SettingsPage::General
-            }
+            S::AutoSave
+            | S::HotExit
+            | S::ConfirmClose
+            | S::CloseWhenEmpty
+            | S::QuitOnLastWindowClose => SettingsPage::General,
             S::CheckUpdates | S::Proxy => SettingsPage::General,
             S::Theme | S::LightTheme | S::DarkTheme | S::UiFont | S::UiSize | S::FontWeight => {
                 SettingsPage::Appearance
@@ -523,7 +539,9 @@ impl Setting {
             S::UnsavedChanges => SettingsPage::Editor,
             S::WholeLines | S::CursorStyle | S::SmoothCaret => SettingsPage::Editor,
             S::CursorBlinking | S::DragAndDrop | S::AutoPair(_) => SettingsPage::Editor,
-            S::FullTabNames | S::CloseTabOnDoubleClick => SettingsPage::Files,
+            S::FullTabNames | S::CloseTabOnDoubleClick | S::NewFileOnDoubleClick => {
+                SettingsPage::Files
+            }
             S::DefaultLanguage | S::DetectLanguageOnPaste | S::VimMode | S::VimClipboard => {
                 SettingsPage::Editor
             }
@@ -531,6 +549,7 @@ impl Setting {
             S::PreviewOnClick
             | S::DropFolder
             | S::TreeSortOrder
+            | S::TreeDetails
             | S::FilesExclude
             | S::CompactFolders
             | S::Outline
@@ -541,6 +560,7 @@ impl Setting {
             | S::MarkdownSize
             | S::TextWidth
             | S::MarkdownLineNumbers
+            | S::MarkdownStrictBreaks
             | S::MarkdownOutline
             | S::MarkdownDrag => SettingsPage::Markdown,
             S::RemoteImages | S::MarkdownShortcuts | S::MarkdownFocus | S::MarkdownTypewriter => {
@@ -551,11 +571,12 @@ impl Setting {
             | S::LatexFocus
             | S::SplitPreviewPosition => SettingsPage::Markdown,
             S::MarkdownImageFolder | S::MarkdownImageName => SettingsPage::Markdown,
+            S::TrimTrailingWhitespace | S::InsertFinalNewline => SettingsPage::Format,
             S::FormatOnSave | S::FixOnSave | S::SkipOnSave | S::FormatCommand(_) => {
                 SettingsPage::Format
             }
             S::FixCommand(_) | S::AddLanguage | S::AddFixLanguage => SettingsPage::Format,
-            S::LspAutoStart | S::LspCommand(_) | S::AddLspLanguage => {
+            S::LspAutoStart | S::LspInlayHints | S::LspCommand(..) | S::AddLspLanguage => {
                 SettingsPage::LanguageServices
             }
             S::TerminalShell | S::TerminalPosition | S::TerminalTabPosition | S::TerminalFont => {
@@ -570,7 +591,9 @@ impl Setting {
             S::TerminalConfirmClose | S::TerminalPrompt | S::TerminalShellIntegration => {
                 SettingsPage::Terminal
             }
-            S::TerminalApplicationPriority | S::TerminalOptionAsMeta => SettingsPage::Terminal,
+            S::TerminalRestoreOutput | S::TerminalApplicationPriority | S::TerminalOptionAsMeta => {
+                SettingsPage::Terminal
+            }
             S::GitPath
             | S::GitOpenWorktree
             | S::GitLogPlacement

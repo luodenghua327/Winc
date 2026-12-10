@@ -7,6 +7,12 @@ use crate::app::git::panel::PanelHit;
 impl App {
     /// 处理鼠标按键 `button` 在当前鼠标位置按下。
     pub(in crate::app) fn on_mouse_down(&mut self, button: MouseButton) {
+        self.mouse_pressed(button);
+        self.settle_tree();
+    }
+
+    /// [`Self::on_mouse_down`] 中按下本身的处理。
+    fn mouse_pressed(&mut self, button: MouseButton) {
         // 同一个键上一次按下没有收到松开：它保持的布局和待切换的展开在命中测试之前结束。
         if button == MouseButton::Left {
             self.pointer.expand_tab = None;
@@ -79,10 +85,12 @@ impl App {
             && button == MouseButton::Left
             && self.pointer.modifiers.control_key();
         if self.picker_chooses_form_base() {
-            if button == MouseButton::Left && !control_click {
-                self.click_picker(x, y);
-            } else if !self.layout.picker.contains(x, y) {
-                self.close_picker();
+            let left = button == MouseButton::Left && !control_click;
+            match self.target_at(x, y) {
+                Target::Scrollbar(bar, grab) if left => self.grab_scrollbar(bar, grab),
+                _ if left => _ = self.click_picker(x, y),
+                _ if !self.layout.picker.contains(x, y) => self.close_picker(),
+                _ => {}
             }
             return;
         }
@@ -106,11 +114,10 @@ impl App {
         }
         let l = self.layout;
 
-        // 鼠标侧面的两个键：后退、前进。
-        if matches!(button, MouseButton::Back | MouseButton::Forward) {
-            if !self.settings.open && self.overlays.form_dialog.is_none() {
-                self.navigate_history(button == MouseButton::Forward);
-            }
+        // 中键和侧面的两个键可以绑定命令（侧键默认是后退、前进）；侧键没有别的用途。
+        if self.mouse_shortcut(button, x, y)
+            || matches!(button, MouseButton::Back | MouseButton::Forward)
+        {
             return;
         }
 
@@ -120,7 +127,7 @@ impl App {
         }
 
         // 终端网格上的中键、右键：程序要了鼠标时上报给它（左键在下面按部件分发时处理）。网格被
-        // 底部面板的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
+        // 辅助栏的「搜索」标签、在文件中查找的对话框等部件遮挡时不上报。
         if matches!(button, MouseButton::Middle | MouseButton::Right)
             && !self.settings.open
             && self.overlays.form_dialog.is_none()
@@ -170,7 +177,7 @@ impl App {
             use crate::app::terminal::HeaderHit;
             match hit {
                 HeaderHit::Tab(index) | HeaderHit::Close(index) => {
-                    self.close_terminal_tab(index);
+                    self.close_terminal_tab_shown(index);
                     return;
                 }
                 // 列表里拆分出的一个终端：只关掉它。
@@ -287,6 +294,9 @@ impl App {
             Target::Conflict(action) => self.resolve_conflict(action),
             Target::Picker => {
                 self.click_picker(x, y);
+            }
+            Target::Scrollbar(bar @ (Scrollbar::Picker | Scrollbar::SearchResults), grab) => {
+                self.grab_scrollbar(bar, grab);
             }
             Target::SearchDialog(part) => self.press_search_dialog(part, x, y),
             Target::SearchDock(part) => self.press_docked_search(part, x, y),
@@ -527,13 +537,23 @@ impl App {
             }
             Target::TerminalHeader(hit) => {
                 use crate::app::terminal::HeaderHit;
-                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New) {
-                    self.search_dialog.in_panel = false;
+                if matches!(hit, HeaderHit::Tab(_) | HeaderHit::New)
+                    && self.aux_tab_group(self.terminal.group_at)
+                {
+                    self.hide_aux_tab(self.terminal.group_dock(self.terminal.group_at));
                 }
                 self.focus = Focus::Terminal;
                 match hit {
-                    HeaderHit::SearchTab => self.show_docked_search(),
-                    HeaderHit::SearchClose => self.close_docked_search(),
+                    HeaderHit::AuxTab(tab) => {
+                        self.show_aux_tab(tab);
+                        self.pointer.drag = Drag::AuxTab {
+                            tab,
+                            from: (x, y),
+                            moving: false,
+                        };
+                    }
+                    HeaderHit::AuxClose(tab) => self.close_aux_tab(tab),
+                    HeaderHit::OutlineFold => self.fold_all_outline(),
                     HeaderHit::SearchDialog => self.open_search_dialog_with(None),
                     // 双击标签重命名。
                     HeaderHit::Tab(i) if self.click_count(x, y) == 2 => {
@@ -544,7 +564,7 @@ impl App {
                         let at = self.terminal.strip.along((x, y));
                         self.press_terminal_tab(i, at);
                     }
-                    HeaderHit::Close(i) => self.close_terminal_tab(i),
+                    HeaderHit::Close(i) => self.close_terminal_tab_shown(i),
                     // 双击列表里拆分出的终端：换到前台并重命名它。
                     HeaderHit::Pane(i, at) if self.click_count(x, y) == 2 => {
                         self.select_terminal_pane(i, at);
@@ -555,6 +575,12 @@ impl App {
                     HeaderHit::New => self.new_terminal_tab(),
                     HeaderHit::ShellMenu => self.open_terminal_shell_menu(),
                     HeaderHit::Restart => self.request_terminal_restart(),
+                    HeaderHit::Position if self.aux_tab_shown_in_group(self.terminal.group_at) => {
+                        let dock = self.terminal.group_dock(self.terminal.group_at);
+                        if let Some(tab) = self.shown_aux_tab_in(dock) {
+                            self.move_aux_tab(tab, !self.aux_tab_right(tab));
+                        }
+                    }
                     HeaderHit::Position => self.toggle_terminal_position(),
                     HeaderHit::Maximize => self.toggle_terminal_maximized(),
                     HeaderHit::Split => self.split_terminal(),
@@ -582,24 +608,27 @@ impl App {
             Target::PaneDivider(index) => {
                 self.pointer.drag = Drag::PaneDivider { index };
             }
-            // 双击分隔线恢复为左右各占一半，单击按住开始拖动。
+            // 双击分隔线恢复为两边各占一半，单击按住开始拖动。
             Target::SplitDivider if self.click_count(x, y) >= 2 => {
                 self.preview.split_share = None;
                 self.relayout();
                 self.request_redraw();
             }
             Target::SplitDivider => {
+                let position = self.split_position();
+                let (l, vertical) = (&self.layout, position.vertical());
+                let first = if position.preview_first() {
+                    l.split
+                } else {
+                    l.editor
+                };
                 self.pointer.drag = Drag::SplitDivider {
-                    start_x: x,
-                    start_left: if self.layout.split.x < self.layout.editor.x {
-                        self.layout.split.w
-                    } else {
-                        self.layout.editor.w
-                    },
+                    start: if vertical { y } else { x },
+                    first: if vertical { first.h } else { first.w },
                 };
             }
             Target::OutlineDivider => {
-                let (start, size) = self.outline_drag_start(x, y);
+                let (start, size) = self.outline_drag_start(y);
                 self.pointer.drag = Drag::OutlineDivider { start, size };
             }
             Target::GitPanel(PanelHit::Divider) if self.click_count(x, y) == 2 => {
@@ -655,8 +684,8 @@ impl App {
         }
     }
 
-    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。双击
-    /// 标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
+    /// 处理顶栏空白处的点击：拖动窗口；双击时按系统设置缩放或最小化窗口，全屏时都不做。开启
+    /// 设置时双击标签区的空白处新建未命名文件（见 [`Self::title_bar_new_file`]）。
     fn click_title_bar(&mut self, x: f32, y: f32) {
         let double = self.title_bar_pressed(x, y);
         if double && self.title_bar_new_file(x, y) {
@@ -688,11 +717,13 @@ impl App {
         }
     }
 
-    /// 双击顶栏空白处 (`x`, `y`) 时，落在当前窗格标签区的空白处则新建未命名文件，返回是否新建。
+    /// 双击顶栏空白处 (`x`, `y`) 时，开启了 `editor.newFileOnDoubleClick` 且落在当前窗格标签区的
+    /// 空白处则新建未命名文件，返回是否新建。
     ///
-    /// 标签区以外的顶栏（侧栏上方、窗口按钮旁）仍执行标题栏的双击动作。
+    /// 设置关闭时（默认），以及标签区以外的顶栏（侧栏上方、窗口按钮旁），仍执行标题栏的双击动作。
     pub(in crate::app) fn title_bar_new_file(&mut self, x: f32, y: f32) -> bool {
-        let inside = self.layout.tabs.contains(x, y);
+        let inside =
+            self.config.new_file_on_double_click == Some(true) && self.layout.tabs.contains(x, y);
         if inside {
             self.new_file();
         }

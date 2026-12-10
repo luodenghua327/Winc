@@ -1,7 +1,10 @@
 //! 文件树的测试：放不下的名称、横向滚动、新建条目的输入行、工具栏、固定在顶部的目录，
 //! 紧凑目录，以及在终端中打开。
 
+use winit::keyboard::{Key, NamedKey};
+
 use super::*;
+use crate::keymap::Action;
 
 mod rows;
 
@@ -464,4 +467,58 @@ fn single_clicks_preview_files_in_one_tab() {
     click_tree_file(&mut app, &dir, "b.txt", 1);
     assert_eq!(app.editor.documents.len(), before);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 文件树中「查找」打开文件树的过滤框（#878）：按名称过滤已展开的部分，留下上级目录；文件树中
+/// `Esc` 关掉过滤框；文字为空时焦点一离开就关掉。
+#[test]
+fn find_in_the_tree_filters_it_by_name() {
+    let dir = search_folder("tree-filter");
+    let mut app = app_with(&dir, false);
+    app.open_path(&dir.join("src/main.rs"));
+    paint(&mut app);
+    let before = app.layout.tree;
+    app.focus = Focus::Tree;
+    app.run_action(Action::Find);
+    assert_eq!(app.focus, Focus::TreeFilter);
+    paint(&mut app);
+    let (tree, filter) = (app.layout.tree, app.layout.tree_filter);
+    assert!(filter.w > 0.0 && filter.bottom() <= tree.y);
+    app.edit_field(|f| {
+        f.set_text("MAIN");
+        true
+    });
+    let names = |app: &App| -> Vec<String> {
+        let rows = app.editor.workspace.as_ref().unwrap().rows();
+        rows.iter().map(|e| e.name.clone()).collect()
+    };
+    assert_eq!(names(&app), ["src", "main.rs"]);
+    let selected = app.editor.workspace.as_ref().unwrap().selected_entry();
+    assert_eq!(selected.map(|e| e.name.as_str()), Some("main.rs"));
+    // 换了打开的目录：之后的第一次按下就按过滤框中的文字过滤新目录。
+    let other = search_folder("tree-filter-other");
+    app.open_path(&other);
+    let text = app.layout.text;
+    click(&mut app, (text.x + 40.0, text.y + 10.0));
+    assert_eq!(app.editor.workspace.as_ref().unwrap().filter(), "main");
+    app.open_path(&dir);
+    app.open_path(&dir.join("src/main.rs"));
+
+    // 回到文件树后 `Esc` 关掉过滤框，文件树恢复原样。
+    app.focus = Focus::Tree;
+    app.on_key_tree(&Key::Named(NamedKey::Escape));
+    assert!(app.panels.tree.filter.is_none());
+    assert!(names(&app).len() > 2);
+    assert_eq!(app.focus, Focus::Tree);
+
+    // 没有输入文字就点到编辑区：过滤框关掉，文件树让出的一行收回。
+    app.run_action(Action::Find);
+    paint(&mut app);
+    let text = app.layout.text;
+    click(&mut app, (text.x + 40.0, text.y + 10.0));
+    assert!(app.panels.tree.filter.is_none());
+    paint(&mut app);
+    assert_eq!(app.layout.tree, before);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&other);
 }

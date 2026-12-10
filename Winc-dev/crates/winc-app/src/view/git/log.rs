@@ -35,7 +35,6 @@ use crate::app::git::log::{
     details_top, display_time, is_relative_time, list_time, log_author_width, short, since_label,
 };
 use crate::app::{StatusEntry, StatusRow};
-use crate::field::TextField;
 use crate::icons::Direction;
 use crate::keymap::{self, Action};
 use crate::layout::editor_content_height;
@@ -233,14 +232,9 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) -> Rect {
     };
     let search = parts.search();
     let mut field = std::mem::take(&mut app.git.log.filter);
-    draw_header_field(
-        app,
-        frame,
-        search,
-        &mut field,
-        Focus::LogFilter,
-        &placeholder,
-    );
+    let base = app.palette.editor_bg;
+    let focus = Focus::LogFilter;
+    draw_search_field(app, frame, search, base, &mut field, focus, &placeholder);
     app.git.log.filter = field;
     search
 }
@@ -251,44 +245,11 @@ fn draw_branch_search(app: &mut App, frame: &mut Frame<'_>, parts: &LogParts) ->
     if search.w > 0.0 {
         let placeholder = t!("git-log-branch-search-placeholder");
         let mut field = std::mem::take(&mut app.git.log.branch_filter);
-        draw_header_field(
-            app,
-            frame,
-            search,
-            &mut field,
-            Focus::LogBranchSearch,
-            placeholder,
-        );
+        let (base, focus) = (app.palette.editor_bg, Focus::LogBranchSearch);
+        draw_search_field(app, frame, search, base, &mut field, focus, placeholder);
         app.git.log.branch_filter = field;
     }
     search
-}
-
-/// 在标题栏的 `rect` 中绘制带放大镜的输入框 `field`，焦点为 `focus` 时记下输入法的光标位置。
-///
-/// 与侧栏的搜索框共用 `field_box`：无焦点时没有边框、只铺一层淡底色，有焦点时加强调色外环。
-fn draw_header_field(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    field: &mut TextField,
-    focus: Focus,
-    placeholder: &str,
-) {
-    let p = &*app.palette;
-    let focused = app.focus == focus;
-    field_box(app, frame, rect, p.editor_bg, focused, false);
-    icons::magnifier(
-        frame,
-        (rect.x + 14.0, rect.y + rect.h / 2.0),
-        p.text_dim,
-        rect,
-    );
-    let area = Rect::new(rect.x + 26.0, rect.y, (rect.w - 32.0).max(0.0), rect.h);
-    let caret = draw_bar_field(app, frame, area, field, placeholder, focused);
-    if focused {
-        app.ime.cursor = caret;
-    }
 }
 
 /// 绘制标题栏：列表标题栏里筛选输入框右侧是「分支」「作者」「日期」「路径」几个下拉框（已筛
@@ -745,20 +706,32 @@ fn draw_list(
         true => Vec::new(),
         false => long_cuts(view, rows.clone(), line),
     };
+    // 比较两个版本时两端的提交均视为选中；选中一段时其中的提交都选中。
+    let range = view.selected_range();
+    let is_selected = |i: usize| {
+        let Some(commit) = view.commits.get(i) else {
+            return false;
+        };
+        match &view.compare {
+            Some(c) => rev_matches(commit, &c.from) || rev_matches(commit, &c.to),
+            None => view.selected == Some(i) || range.is_some_and(|(a, b)| (a..=b).contains(&i)),
+        }
+    };
     for i in rows.clone() {
         let commit = &view.commits[i];
         let y = list.y + top + (i as f64 - scroll) as f32 * lh;
         let row = Rect::new(list.x, y, list.w, lh);
         let band = Rect::new(list.x + 4.0, y, list.w - 8.0, lh);
-        // 比较两个版本时两端的提交均视为选中。
-        let selected = match &view.compare {
-            Some(c) => rev_matches(commit, &c.from) || rev_matches(commit, &c.to),
-            None => view.selected == Some(i),
-        };
+        let selected = is_selected(i);
         let hovered = matches!(app.pointer.hover, Hover::Log(LogTarget::Row(r) | LogTarget::Avatar(r)) if r == i);
         let fill = row_color(p, selected, focused, hovered);
         if let Some(color) = fill {
-            frame.rect_clipped(band, RADIUS_ROW, color, list);
+            // 相邻的选中行连成一块：与上一行、下一行相接的一侧不留圆角。
+            let up = selected && i.checked_sub(1).is_some_and(is_selected);
+            let down = selected && is_selected(i + 1);
+            let upper = if up { 0.0 } else { RADIUS_ROW };
+            let lower = if down { 0.0 } else { RADIUS_ROW };
+            frame.rect_corners(band, [upper, upper, lower, lower], color, list);
         }
 
         if let Some(graph) = view.graph.get(i).filter(|_| !graphless) {

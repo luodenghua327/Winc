@@ -102,15 +102,14 @@ pub(crate) struct PopupMenu {
     pub at: (f32, f32),
     /// 菜单向左展开（拆分按钮、标签列表的菜单）。
     pub right_aligned: bool,
-    /// 打勾的那一行对准 `at`（状态栏的缩进、行尾菜单，和弹出式按钮一样）。
-    pub at_checked: bool,
     /// 第一级菜单的最小宽度（逻辑像素）；没有要求时为 0。
     pub min_width: f32,
     /// 第一级菜单项文字的起点横坐标（逻辑像素）：设置时菜单按文字的缩进左移，文字对准此处，
     /// `at` 只决定纵向的位置；见 [`App::align_popup`]。
     pub text_x: Option<f32>,
     /// 菜单所附的一行的上下边界（逻辑像素）：设置时菜单的细边框外沿落在该行的下边界，下方放不下
-    /// 时落在上边界，不遮挡该行，也不切过相邻一行字形的中部；见 [`App::align_popup`]。
+    /// 时落在上边界，不遮挡该行，也不切过相邻一行字形的中部；两边都放不下时放在空间较大的一边，
+    /// 菜单限在这一边的高度内滚动。见 [`App::align_popup`]；状态栏的菜单附在整个状态栏上。
     pub line: Option<(f32, f32)>,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
@@ -126,16 +125,15 @@ pub(crate) struct PopupMenu {
 impl PopupMenu {
     /// 由第一级菜单的各行 `rows` 创建。
     ///
-    /// `at` 是弹出位置，`flags` 是 `(at_checked, right_aligned)` 两个标志。
-    pub(crate) fn new(rows: Vec<PopupRow>, at: (f32, f32), flags: (bool, bool)) -> PopupMenu {
+    /// `at` 是弹出位置，`right_aligned` 时是菜单的右上角。
+    pub(crate) fn new(rows: Vec<PopupRow>, at: (f32, f32), right_aligned: bool) -> PopupMenu {
         PopupMenu {
             levels: vec![PopupLevel {
                 rows,
                 ..PopupLevel::default()
             }],
             at,
-            at_checked: flags.0,
-            right_aligned: flags.1,
+            right_aligned,
             min_width: 0.0,
             text_x: None,
             line: None,
@@ -172,7 +170,7 @@ impl PopupMenu {
             let rect = self.levels[0].rect;
             if rect.w > 0.0 {
                 (self.at, self.min_width) = ((rect.x, rect.y), rect.w);
-                (self.right_aligned, self.at_checked) = (false, false);
+                self.right_aligned = false;
                 (self.text_x, self.line) = (None, None);
             }
             self.all = Some(self.levels[0].rows.clone());
@@ -311,8 +309,6 @@ pub(crate) const POPUP_PAD: f32 = 5.0;
 pub(crate) const CHECK_COLUMN: f32 = 24.0;
 /// 有图标的菜单中图标那一列的宽度（逻辑像素）：最宽的图标位 16，加上到文字的间距。
 pub(crate) const ICON_COLUMN: f32 = 22.0;
-/// 有图标的菜单中文字离菜单左边的距离（逻辑像素）。
-pub(crate) const POPUP_TEXT_X: f32 = CHECK_COLUMN + ICON_COLUMN;
 
 /// 返回目录菜单中目录 `dir` 的一级菜单：先只有一行「正在读取…」，由
 /// [`App::load_folder_levels`] 在后台读取。

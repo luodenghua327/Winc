@@ -488,6 +488,40 @@ fn pull_from_and_push_to_choose_another_remote() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 远程配置了推到代码评审的规则（`remote.origin.push`）：推送对话框的目标填实际推到的
+/// `refs/for/main`，不是上游的分支。
+#[test]
+fn the_push_dialog_shows_the_configured_review_target() {
+    let dir = sample_folder("git-push-review");
+    let Some(work) = repo_with_remote(&dir) else {
+        return;
+    };
+    let config = ["config", "remote.origin.push", "HEAD:refs/for/main"];
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&work)
+            .args(config)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let Some(mut app) = git_app(&work) else {
+        return;
+    };
+    app.git_refresh();
+    app.run_action(Action::GitPushTo);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let FormKind::Transfer(form) = &dialog.kind else {
+        panic!("{:?}", dialog.kind);
+    };
+    assert_eq!(
+        (form.remote.as_str(), form.target.as_str()),
+        ("origin", "refs/for/main")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 设置的 Git 程序不存在时提交视图写明是哪个程序；清空设置后恢复正常。
 #[test]
 fn a_missing_git_program_is_named_and_clearing_it_recovers() {

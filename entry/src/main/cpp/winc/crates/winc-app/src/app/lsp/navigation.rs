@@ -95,7 +95,7 @@ impl App {
         else {
             return false;
         };
-        self.request_lsp(Feature::Navigate { goal, name }, |doc, caps| {
+        self.request_lsp(Feature::Navigate { goal, name }, move |doc, caps| {
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;
@@ -250,19 +250,19 @@ impl App {
         !locations.is_empty()
             && locations.iter().all(|location| {
                 let range = location.selection;
-                winc_lsp::file_path(&location.uri).as_deref() == Some(path)
+                self.lsp_uri_path(&location.uri).as_deref() == Some(path)
                     && (range.start..=range.end).contains(&caret)
             })
     }
 
     /// 为已读入的文档取行预览。尚未读入的文档先以名字作预览，列出前由 [`read_previews`] 补上。
-    fn lsp_place(
+    pub(super) fn lsp_place(
         &self,
         location: winc_lsp::Location,
         encoding: winc_lsp::PositionEncoding,
         name: &str,
     ) -> Option<Place> {
-        let path = winc_lsp::file_path(&location.uri)?;
+        let path = self.lsp_uri_path(&location.uri)?;
         let range = location.selection;
         let relative = winc_editor::display_path(&path, self.editor.root());
         // 待加载标签也有空的占位 Rope，预览和行号校验需要文件的实际内容。

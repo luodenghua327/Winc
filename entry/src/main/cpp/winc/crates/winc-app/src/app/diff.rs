@@ -15,6 +15,7 @@ mod fold;
 mod navigate;
 mod open;
 mod pointer;
+pub(in crate::app) use pointer::DragView;
 mod split;
 mod sticky;
 mod transfer;
@@ -52,16 +53,19 @@ pub(crate) const DIFF_HEADER: f32 = 36.0;
 const DIFF_MIN_WITH_FILES: f32 = 480.0;
 /// 文件栏最窄的宽度（逻辑像素）；再窄就不显示。
 pub(crate) const DIFF_FILES_MIN: f32 = 200.0;
-/// 左侧行号左边放置「»」的列宽（逻辑像素）。
+/// 单栏时行号左边放置「»」的列宽（逻辑像素）。
 const DIFF_ARROWS: f32 = 22.0;
-/// 右侧行号右边放置勾选框的列宽（逻辑像素），用于按块提交时勾选每处改动。
+/// 单栏时行号右边放置勾选框的列宽（逻辑像素），用于按块提交时勾选每处改动。
 const DIFF_CHECKS: f32 = 22.0;
+/// 并排时两侧行号外侧一栏的宽度（逻辑像素）：靠文字一侧是折叠箭头（宽 [`DIFF_GUTTER_PAD`]），
+/// 靠行号一侧是「»」或改动勾选框（见 [`crate::icons::LINE_BUTTON`]），两侧各留 1。
+const DIFF_SPLIT_BUTTONS: f32 = DIFF_GUTTER_PAD + crate::icons::LINE_BUTTON + 2.0;
+/// 并排时行号与外侧按钮之间的空白（逻辑像素）。
+const DIFF_SPLIT_NUMBER_GAP: f32 = 4.0;
 /// 并排时行号栏中行勾选框的宽度（逻辑像素）：容纳边长 11 的勾选框和两侧各 3 的留白。
 const DIFF_LINE_CHECK: f32 = 18.0;
 /// 两侧行号之间连接改动的连接带宽度（逻辑像素）。
-const DIFF_RIBBON: f32 = 48.0;
-/// 连接带上的按钮中心到连接带边缘的距离（逻辑像素）：两个宽 20 的悬停底色之间留出 4 的间隙。
-const DIFF_RIBBON_BUTTON_INSET: f32 = 12.0;
+const DIFF_RIBBON: f32 = 24.0;
 /// 行号左右各留的空白（逻辑像素）。
 pub(crate) const DIFF_GUTTER_PAD: f32 = 10.0;
 /// 单栏时加减号列的宽度（字符宽度的倍数）：一个字符宽度加少量间距。
@@ -326,9 +330,9 @@ pub(crate) struct DiffParts {
     pub ribbon: Rect,
     /// 并排时两侧文字区可分配的总宽度（逻辑像素）。
     split_free: f32,
-    /// 单栏时右侧行号右边放置改动勾选框的列；并排时宽度为 0，勾选框位于连接带上。
+    /// 右侧行号右边放置改动勾选框的列。
     pub checks: Rect,
-    /// 两侧放置行勾选框的列：并排时位于行号栏靠文字的一侧，单栏时均为加减号列。
+    /// 两侧放置行勾选框的列：并排时位于行号栏靠连接带的一侧，单栏时均为加减号列。
     pub line_checks: [Rect; 2],
     /// 「»」按钮的中心横坐标（逻辑像素）。
     pub revert_x: f32,
@@ -1314,30 +1318,40 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
             include_x: checks.x + checks.w / 2.0,
         };
     }
-    // 可按行勾选的差异：行号栏靠文字一侧留出行勾选框的位置，勾选框宽于行号留白的部分计入栏宽。
+    // 并排：文字、「»」、行号、行勾选框、连接带，右侧与之对称。行勾选框在行号栏靠连接带的一侧，
+    // 行号栏外侧一栏放折叠箭头和按钮；没有按钮的一侧只留折叠箭头的宽度。
     let line_w = if view.repo_path.is_some() {
         DIFF_LINE_CHECK
     } else {
         0.0
     };
-    let extra = (line_w - DIFF_GUTTER_PAD).max(0.0);
-    let gutter_w = gutter_w + extra;
+    let inner_pad = line_w.max(DIFF_GUTTER_PAD);
+    let gutter_w = (digits * cell + inner_pad + DIFF_SPLIT_NUMBER_GAP).round();
+    let outer = |buttons: bool| {
+        if buttons {
+            DIFF_SPLIT_BUTTONS
+        } else {
+            DIFF_GUTTER_PAD
+        }
+    };
+    let arrows_w = outer(replaces_hunks(view));
+    let checks_w = outer(view.file_pair.is_some() || view.repo_path.is_some());
     // 开启逐行追溯时，在该侧行号栏和连接带之间留出一栏。
     let blame_w = view.blamed.map(|on| if on { DIFF_BLAME_W } else { 0.0 });
-    let middle = 2.0 * gutter_w + DIFF_RIBBON + blame_w[LEFT] + blame_w[RIGHT];
+    let middle =
+        arrows_w + 2.0 * gutter_w + DIFF_RIBBON + checks_w + blame_w[LEFT] + blame_w[RIGHT];
     let free = (editor.w - middle).max(0.0);
     let left_w = split::left_width(free, share);
 
     let left_text = column(editor.x, left_w);
-    let left_gutter = column(left_text.right(), gutter_w);
+    let arrows = column(left_text.right(), arrows_w);
+    let left_gutter = column(arrows.right(), gutter_w);
     let left_blame = column(left_gutter.right(), blame_w[LEFT]);
     let ribbon = column(left_blame.right(), DIFF_RIBBON);
     let right_blame = column(ribbon.right(), blame_w[RIGHT]);
     let right_gutter = column(right_blame.right(), gutter_w);
-    let right_text = column(
-        right_gutter.right(),
-        (editor.right() - right_gutter.right()).max(0.0),
-    );
+    let checks = column(right_gutter.right(), checks_w);
+    let right_text = column(checks.right(), (editor.right() - checks.right()).max(0.0));
     DiffParts {
         banner,
         files,
@@ -1348,29 +1362,35 @@ pub(crate) fn diff_parts(area: Rect, view: &DiffView, cell: f32, share: Option<f
             DiffPane {
                 rect: column(editor.x, left_blame.right() - editor.x),
                 gutter: left_gutter,
-                number_end: left_gutter.right() - DIFF_GUTTER_PAD,
+                number_end: left_gutter.right() - inner_pad,
                 blame: left_blame,
                 text: left_text,
             },
             DiffPane {
                 rect: column(right_blame.x, editor.right() - right_blame.x),
                 gutter: right_gutter,
-                number_end: right_gutter.right() - DIFF_GUTTER_PAD - extra,
+                number_end: right_gutter.right() - DIFF_SPLIT_NUMBER_GAP,
                 blame: right_blame,
                 text: right_text,
             },
         ],
         ribbon,
         split_free: free,
-        checks: column(right_gutter.right(), 0.0),
+        checks,
         line_checks: [
-            column(left_gutter.x, line_w),
-            column(right_gutter.right() - line_w, line_w),
+            column(left_gutter.right() - line_w, line_w),
+            column(right_gutter.x, line_w),
         ],
-        // 改动级的两个按钮都位于中间的连接带上。
-        revert_x: ribbon.x + DIFF_RIBBON_BUTTON_INSET,
-        include_x: ribbon.right() - DIFF_RIBBON_BUTTON_INSET,
+        // 按钮在外侧一栏靠行号的部分居中。
+        revert_x: arrows.right() - (DIFF_SPLIT_BUTTONS - DIFF_GUTTER_PAD) / 2.0,
+        include_x: checks.x + (DIFF_SPLIT_BUTTONS - DIFF_GUTTER_PAD) / 2.0,
     }
+}
+
+/// 差异能否按段替换：两个文件的比较可以互相复制，Git 差异的右侧是工作区的文件且左侧不为空
+/// （新文件替换会清空整个文件）时可以用左侧替换右侧。
+pub(crate) fn replaces_hunks(view: &DiffView) -> bool {
+    view.file_pair.is_some() || view.new.path.is_some() && view.old.text.len_chars() != 0
 }
 
 /// 差异视图的界面状态：切换、定位时的过渡，以及后台的重新比较。

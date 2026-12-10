@@ -65,12 +65,14 @@ impl Setting {
             | Setting::HotExit
             | Setting::ConfirmClose
             | Setting::QuitOnLastWindowClose
+            | Setting::CloseWhenEmpty
             | Setting::RestoreFolder
             | Setting::NewFileOnStartup
             | Setting::DetectLanguageOnPaste
             | Setting::DragAndDrop
             | Setting::AutoPair(_)
             | Setting::CompactFolders
+            | Setting::TreeDetails
             | Setting::AutoReveal
             | Setting::PreviewOnClick
             | Setting::StickyScroll
@@ -94,11 +96,13 @@ impl Setting {
             | Setting::StatusBar
             | Setting::FullTabNames
             | Setting::CloseTabOnDoubleClick
+            | Setting::NewFileOnDoubleClick
             | Setting::RestoreWindow
             | Setting::Animations
             | Setting::SmoothScrolling
             | Setting::RemoteImages
             | Setting::MarkdownLineNumbers
+            | Setting::MarkdownStrictBreaks
             | Setting::MarkdownOutline
             | Setting::MarkdownDrag
             | Setting::MarkdownShortcuts
@@ -108,9 +112,12 @@ impl Setting {
             | Setting::MarkdownSelectionToolbar
             | Setting::CheckUpdates
             | Setting::AiVerifyCertificate
+            | Setting::TrimTrailingWhitespace
+            | Setting::InsertFinalNewline
             | Setting::FormatOnSave
             | Setting::FixOnSave
             | Setting::LspAutoStart
+            | Setting::LspInlayHints
             | Setting::GitModule
             | Setting::GitConfirmPush
             | Setting::GitRememberCredentials
@@ -132,12 +139,13 @@ impl Setting {
             | Setting::TerminalCursorBlinking
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
+            | Setting::TerminalRestoreOutput
             | Setting::TerminalPrompt
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority => SettingControl::Switch,
             Setting::FormatCommand(_)
             | Setting::FixCommand(_)
-            | Setting::LspCommand(_)
+            | Setting::LspCommand(..)
             | Setting::TerminalShell
             | Setting::Proxy
             | Setting::GitPath
@@ -322,7 +330,7 @@ pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
                     setting,
                     Setting::FormatCommand(_)
                         | Setting::FixCommand(_)
-                        | Setting::LspCommand(_)
+                        | Setting::LspCommand(..)
                         | Setting::Proxy
                 ) =>
         {

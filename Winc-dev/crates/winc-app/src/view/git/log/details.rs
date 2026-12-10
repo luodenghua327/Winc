@@ -357,25 +357,16 @@ fn draw_branches(
     y + 22.0
 }
 
-/// 绘制比较两个版本时的详情：「比较」，旧的一边、新的一边（提交号或分支名，后面是说明），
-/// 下面是两者之间改了的文件。
-///
-/// 返回内容底部的位置（逻辑像素）。
-fn draw_compare(
+/// 绘制比较两个版本时旧、新两行（提交号或分支名，后面是说明），返回其下的位置。
+fn draw_compare_versions(
     app: &App,
     frame: &mut Frame<'_>,
     view: &LogView,
     compare: &winc_editor::git::log::Compare,
+    (x, mut y, width): (f32, f32, f32),
     area: Rect,
-    (hits, long_files): (&mut Vec<(Rect, LogTarget)>, &mut Vec<usize>),
 ) -> f32 {
     let p = &*app.palette;
-    let x = area.x + PAD;
-    let width = area.w - 2.0 * PAD;
-    let mut y = area.y + details_top(app.fonts.line_height) - drawn_scroll(view.details_scroll);
-    let row = Rect::new(x, y, width, 24.0);
-    ui_text(frame, app, x, row, t!("git-compare-title"), p.text, area);
-    y += 30.0;
     let sides = [
         (t!("git-compare-old"), &compare.from, &compare.from_name),
         (t!("git-compare-new"), &compare.to, &compare.to_name),
@@ -407,6 +398,90 @@ fn draw_compare(
         }
         y += 24.0;
     }
+    y
+}
+
+/// 绘制分支比较的一行「甲 相对 乙」和右端的「交换两方」，返回其下的位置。看的是甲自分叉以来的
+/// 改动；另一方的名称可以点击更换。
+fn draw_branch_sides(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sides: &winc_editor::git::log::BranchSides,
+    (x, y, width): (f32, f32, f32),
+    area: Rect,
+    hits: &mut Vec<(Rect, LogTarget)>,
+) -> f32 {
+    let p = &*app.palette;
+    let font = app.fonts.ui_small;
+    let row = Rect::new(x, y, width, 22.0);
+    let swap = Rect::new(x + width - 22.0, y, 22.0, 22.0);
+    let against = t!("git-compare-against");
+    // 两个名称平分余下的宽度，过长的从末尾截短。
+    let fixed = frame.measure(Font::ui(font), against) + 16.0 + 28.0 + 12.0 + swap.w + 8.0;
+    let room = ((width - fixed) / 2.0).max(0.0);
+    let mut at = x;
+    for (i, other) in [sides.reversed, !sides.reversed].into_iter().enumerate() {
+        let name = if other { &sides.label } else { &sides.current };
+        let name = truncate_end(frame, name, font, room);
+        // 两个名称都画成徽章，可以更换的另一方带下拉箭头。
+        let w = frame.measure(Font::ui(font), &name) + if other { 28.0 } else { 12.0 };
+        let pill = Rect::new(at, y + 2.0, w, 18.0);
+        let hovered = other && app.pointer.hover == Hover::Log(LogTarget::CompareTarget);
+        let fill = p
+            .accent
+            .alpha(p.accent.a * if hovered { 0.28 } else { 0.16 });
+        frame.rect_clipped(pill, 4.0, fill, area);
+        ui_text_small(frame, app, at + 6.0, pill, &name, p.accent, area);
+        if other {
+            let chevron = (pill.right() - 10.0, pill.y + pill.h / 2.0);
+            icons::chevron(frame, chevron, 6.0, Direction::Down, p.accent, area);
+            hits.push((pill.intersect(area), LogTarget::CompareTarget));
+        }
+        at = pill.right() + 8.0;
+        if i == 0 {
+            at = ui_text_small(frame, app, at, row, against, p.text_dim, area) + 8.0;
+        }
+    }
+    let hovered = app.pointer.hover == Hover::Log(LogTarget::CompareSwap);
+    draw_button(frame, p, swap, area, hovered, false);
+    icons::swap(frame, center(swap), p.text_muted, area);
+    hits.push((swap.intersect(area), LogTarget::CompareSwap));
+    y + 24.0
+}
+
+/// 绘制比较时的详情：比较两个版本时是旧、新两边，分支比较时是两方和分叉点；下面是改了的文件。
+///
+/// 返回内容底部的位置（逻辑像素）。
+fn draw_compare(
+    app: &App,
+    frame: &mut Frame<'_>,
+    view: &LogView,
+    compare: &winc_editor::git::log::Compare,
+    area: Rect,
+    (hits, long_files): (&mut Vec<(Rect, LogTarget)>, &mut Vec<usize>),
+) -> f32 {
+    let p = &*app.palette;
+    let x = area.x + PAD;
+    let width = area.w - 2.0 * PAD;
+    let mut y = area.y + details_top(app.fonts.line_height) - drawn_scroll(view.details_scroll);
+    let row = Rect::new(x, y, width, 24.0);
+    match &compare.branches {
+        Some(sides) => {
+            let title = t!("git-compare-branches-title");
+            ui_text(frame, app, x, row, title, p.text, area);
+            y += 30.0;
+            y = draw_branch_sides(app, frame, sides, (x, y, width), area, hits);
+            let row = Rect::new(x, y, width, 22.0);
+            let forked = t!("git-compare-forked", commit = short(&compare.from));
+            ui_text_small(frame, app, x, row, &forked, p.text_dim, area);
+            y += 24.0;
+        }
+        None => {
+            ui_text(frame, app, x, row, t!("git-compare-title"), p.text, area);
+            y += 30.0;
+            y = draw_compare_versions(app, frame, view, compare, (x, y, width), area);
+        }
+    }
     let row = Rect::new(x, y, width, 20.0);
     let items: [(String, &str); 3] = if app.git.log.file.is_some() {
         [
@@ -436,15 +511,12 @@ fn draw_compare(
     match &compare.files {
         Some(files) if files.is_empty() => {
             let row = Rect::new(x, y, width, 22.0);
-            ui_text_small(
-                frame,
-                app,
-                x,
-                row,
-                t!("git-compare-no-differences"),
-                p.text_dim,
-                area,
-            );
+            // 分支比较只看一方的改动：它没有改动时两个版本仍可以不同。
+            let note = match compare.branches {
+                Some(_) => t!("git-compare-branches-unchanged"),
+                None => t!("git-compare-no-differences"),
+            };
+            ui_text_small(frame, app, x, row, note, p.text_dim, area);
             y + 22.0
         }
         Some(files) => draw_files(

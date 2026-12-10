@@ -10,6 +10,7 @@
 pub(crate) mod mounts;
 pub(crate) mod passwords;
 pub(crate) mod picker;
+pub(crate) mod ports;
 mod programs;
 mod shell_setup;
 
@@ -36,9 +37,6 @@ use crate::app::{App, TextField, UserEvent};
 use crate::askpass::{Listener, Question};
 use crate::layout::DialogPart;
 
-#[cfg(test)]
-use programs::is_system;
-use programs::programs;
 pub(crate) use shell_setup::{Setup, shell_pending, shell_ready, shells};
 #[cfg(all(test, unix))]
 pub(crate) use shell_setup::{set_shell_ready, set_shells};
@@ -488,7 +486,7 @@ fn connect(
 ) -> Result<(), String> {
     let deploy = Deploy {
         dir: String::new(),
-        programs: programs(),
+        programs: programs::programs(),
     };
     if deploy.programs.is_empty() {
         return Err(t!("workspace-remote-no-server").to_owned());
@@ -514,6 +512,12 @@ fn connect(
             t!("workspace-remote-unsupported-system", system = system)
         }
         ConnectError::TimedOut => t!("workspace-remote-install-timed-out").to_owned(),
+        // 取出的内容不对时没有原因，按下载的内容不对说明。
+        ConnectError::Fetch(reason) if reason.is_empty() => {
+            let reason = crate::web::Failure::Invalid.message();
+            t!("workspace-remote-download-failed", error = reason)
+        }
+        ConnectError::Fetch(reason) => t!("workspace-remote-download-failed", error = reason),
         other => other.to_string(),
     };
     // 已知是登录 shell 为 cmd 或 PowerShell 的 Windows 主机时直接用那里的命令，不再先探测一次。
@@ -680,6 +684,17 @@ impl App {
         self.config.remote_enabled.unwrap_or(false)
     }
 
+    /// 在后台整理本机缓存的远端服务进程，远程模块打开着时预先取得最常用的一个（见
+    /// [`programs::maintain`]）。`startup` 为真时在本进程中只做一次：每个窗口启动时都会调用。
+    pub(in crate::app) fn prepare_remote_servers(&self, startup: bool) {
+        static STARTED: std::sync::Once = std::sync::Once::new();
+        let prefetch = self.remote_enabled();
+        match startup {
+            true => STARTED.call_once(|| programs::maintain(prefetch)),
+            false => programs::maintain(prefetch),
+        }
+    }
+
     /// 连接主机 `host`（项目名菜单中列出的主机），连接后在面板中浏览其上的目录。
     pub(in crate::app) fn browse_remote_host(&mut self, host: &str) {
         self.open_connect_dialog(host, "", true);
@@ -739,6 +754,7 @@ impl App {
             confirm: match (dialog.running, self.remote_stage()) {
                 (None, _) => t!("workspace-remote-dialog-connect"),
                 (Some(_), None) => t!("workspace-remote-dialog-connecting"),
+                (Some(_), Some(Stage::Fetching)) => t!("workspace-remote-dialog-preparing"),
                 (Some(_), Some(Stage::Uploading)) => t!("workspace-remote-dialog-installing"),
                 (Some(_), Some(Stage::Starting)) => t!("workspace-remote-dialog-starting"),
             },
@@ -988,6 +1004,7 @@ impl App {
         if self.notices.shows(NoticeKey::Connect) {
             let host = target.as_str();
             let message = match stage {
+                Stage::Fetching => t!("workspace-remote-preparing", host = host),
                 Stage::Uploading => t!("workspace-remote-installing", host = host),
                 Stage::Starting => t!("workspace-remote-starting", host = host),
             };
@@ -1367,24 +1384,6 @@ Host -oProxyCommand=x a;b
         assert!(wild("*.conf", "work.conf") && wild("*", "anything") && wild("a?c", "abc"));
         assert!(!wild("*.conf", "work.conf.bak") && !wild("a?c", "ac") && !wild("", "x"));
         assert!(wild("", "") && wild("**", ""));
-    }
-
-    #[test]
-    fn only_files_named_after_a_system_are_server_programs() {
-        for name in ["Linux-x86_64", "Linux-aarch64", "Darwin-arm64"] {
-            assert!(is_system(name), "{name}");
-        }
-        // 构建目录中带哈希后缀的文件、调试信息和其他附属文件。
-        for name in [
-            "",
-            "0a1b2c3d4e5f6071",
-            "Linux-x86_64.d",
-            "Linux-",
-            "-x86_64",
-            "a-b-c",
-        ] {
-            assert!(!is_system(name), "{name}");
-        }
     }
 
     /// 经真实的 `ssh` 连接并取得主目录：需要环境变量 `WINC_TEST_SSH_TARGET`（免输入即可登录的

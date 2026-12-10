@@ -96,7 +96,7 @@ impl App {
         let rows = (listed.format.iter().map(|&id| (Task::Format, id)))
             .chain(listed.fix.iter().map(|&id| (Task::Fix, id)));
         // 语言服务器页的行另行计算（见 `refresh_lsp_rows`），保留不动。
-        let lsp = |(setting, _): &(Setting, FormatRow)| matches!(setting, Setting::LspCommand(_));
+        let lsp = |(setting, _): &(Setting, FormatRow)| matches!(setting, Setting::LspCommand(..));
         self.settings.tool_rows.retain(lsp);
         let rows: Vec<_> = rows
             .filter_map(|(task, id)| {
@@ -607,9 +607,9 @@ impl App {
             }
             Setting::AddLspLanguage => (MenuTarget::AddLspLanguage, row.row.inset(4.0, 4.0)),
             // 命令的菜单与其他选项的菜单相同：右边与控件对齐，向左展开，不超出设置卡片。
-            Setting::LspCommand(_) | Setting::FormatCommand(_) | Setting::FixCommand(_) => {
+            Setting::LspCommand(..) | Setting::FormatCommand(_) | Setting::FixCommand(_) => {
                 let target = match setting {
-                    Setting::LspCommand(id) => MenuTarget::LspServer(id),
+                    Setting::LspCommand(id, slot) => MenuTarget::LspServer(id, slot),
                     Setting::FormatCommand(id) => MenuTarget::Tool(Task::Format, id),
                     Setting::FixCommand(id) => MenuTarget::Tool(Task::Fix, id),
                     _ => return,

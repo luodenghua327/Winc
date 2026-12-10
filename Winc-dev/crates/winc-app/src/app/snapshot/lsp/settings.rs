@@ -35,7 +35,7 @@ fn show_page(app: &mut App) {
 
 fn lsp_row(app: &App, id: &'static str) -> crate::app::settings::FormatRow {
     app.settings
-        .tool_row(Setting::LspCommand(id))
+        .tool_row(Setting::LspCommand(id, 0))
         .unwrap()
         .clone()
 }
@@ -67,8 +67,8 @@ fn lsp_menu_writes_other_servers_and_drops_the_default() {
         ],
     );
     show_page(&mut app);
-    app.settings.selected = Setting::LspCommand("python");
-    app.settings_open_menu(Setting::LspCommand("python"));
+    app.settings.selected = Setting::LspCommand("python", 0);
+    app.settings_open_menu(Setting::LspCommand("python", 0));
     let commands = |app: &App| -> Vec<MenuCommand> {
         menu_commands(app).into_iter().map(|(c, _)| c).collect()
     };
@@ -77,13 +77,17 @@ fn lsp_menu_writes_other_servers_and_drops_the_default() {
         server("pyright-langserver"),
         server("pylsp"),
     );
+    let (ty, ruff) = (server("ty"), server("ruff"));
     assert_eq!(
         commands(&app),
         [
             MenuCommand::LspServerChoice(based),
             MenuCommand::LspServerChoice(pyright),
+            MenuCommand::LspServerChoice(ty),
             MenuCommand::LspServerChoice(pylsp),
+            MenuCommand::LspServerChoice(ruff),
             MenuCommand::ToolCustom,
+            MenuCommand::LspAddServer,
         ]
     );
     assert!(app.menu_checked(MenuCommand::LspServerChoice(pyright)));
@@ -99,34 +103,34 @@ fn lsp_menu_writes_other_servers_and_drops_the_default() {
     );
 
     app.run_menu_command(MenuCommand::LspServerChoice(pylsp));
-    assert_eq!(app.config.lsp_commands["python"], "pylsp");
+    assert_eq!(app.config.lsp_commands["python"], ["pylsp"]);
     let row = lsp_row(&app, "python");
     let path = winc_editor::display_path(&bin.join("pylsp"), None);
     assert_eq!(row.tool, "pylsp");
     assert_eq!(row.detail, format!("{path} · pylsp v1.12.0"));
 
-    app.settings_open_menu(Setting::LspCommand("python"));
+    app.settings_open_menu(Setting::LspCommand("python", 0));
     assert!(app.menu_checked(MenuCommand::LspServerChoice(pylsp)));
     assert!(commands(&app).contains(&MenuCommand::LspDefault));
-    // 只在两组之间有分隔线：内置服务器；自定义命令和恢复默认。
+    // 只在两组之间有分隔线：内置服务器；自定义命令、恢复默认和添加服务器。
     let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
     let separators: Vec<_> = (entries.iter().enumerate())
         .filter(|(_, entry)| **entry == MenuEntry::Separator)
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(separators, [3]);
+    assert_eq!(separators, [5]);
     // 菜单右边与控件对齐，向左展开，不超出设置卡片。
     paint(&mut app);
     let layout = app.settings_layout();
-    let row = layout.row(Setting::LspCommand("python")).unwrap();
+    let row = layout.row(Setting::LspCommand("python", 0)).unwrap();
     let menu = app.popup().unwrap().levels[0].rect;
     assert_eq!(menu.right(), row.control.right());
     assert!(menu.right() <= row.row.right());
     app.run_menu_command(MenuCommand::LspServerChoice(pyright));
     assert!(!app.config.lsp_commands.contains_key("python"));
 
-    app.settings_choose_lsp("python", MenuCommand::LspServerChoice(pylsp));
-    app.settings_choose_lsp("python", MenuCommand::LspDefault);
+    app.settings_choose_lsp("python", 0, MenuCommand::LspServerChoice(pylsp));
+    app.settings_choose_lsp("python", 0, MenuCommand::LspDefault);
     assert!(!app.config.lsp_commands.contains_key("python"));
     assert_eq!(lsp_row(&app, "python").tool, "pyright-langserver");
     let _ = std::fs::remove_dir_all(&dir);
@@ -140,15 +144,15 @@ fn lsp_custom_commands_are_edited_in_the_row() {
         &[("rust-analyzer", "echo 'rust-analyzer 1.83.0'")],
     );
     show_page(&mut app);
-    app.settings_choose_lsp("rust", MenuCommand::ToolCustom);
+    app.settings_choose_lsp("rust", 0, MenuCommand::ToolCustom);
     assert!(matches!(
         &app.settings.editing,
-        Some((Setting::LspCommand("rust"), _))
+        Some((Setting::LspCommand("rust", 0), _))
     ));
 
     set_command(&mut app, "tools/server --stdio");
     let error = (
-        Setting::LspCommand("rust"),
+        Setting::LspCommand("rust", 0),
         t!("lsp-command-relative").to_owned(),
     );
     assert_eq!(app.settings.error, Some(error));
@@ -162,7 +166,7 @@ fn lsp_custom_commands_are_edited_in_the_row() {
     assert_eq!(app.focus, Focus::Settings);
     assert_eq!(
         app.config.lsp_commands["rust"],
-        "/winc-missing/server --stdio"
+        ["/winc-missing/server --stdio"]
     );
     let row = lsp_row(&app, "rust");
     assert_eq!(row.tool, t!("format-tool-custom"));
@@ -171,7 +175,7 @@ fn lsp_custom_commands_are_edited_in_the_row() {
     assert_eq!(row.warning.as_deref(), Some(t!("lsp-command-missing")));
 
     // 清空即恢复按内置顺序选取。
-    app.settings_start_editing(Setting::LspCommand("rust"));
+    app.settings_start_editing(Setting::LspCommand("rust", 0));
     set_command(&mut app, "");
     assert!(!app.config.lsp_commands.contains_key("rust"));
     assert_eq!(lsp_row(&app, "rust").tool, "rust-analyzer");
@@ -202,7 +206,7 @@ fn lsp_languages_are_added_and_removed() {
     assert!(at("lua") < split.unwrap() && split.unwrap() < at("json"));
 
     app.settings_add_lsp_language(winc_syntax::find("lua").unwrap());
-    assert_eq!(app.settings.listed.lsp, ["lua"]);
+    assert_eq!(app.settings.listed.lsp, [("lua", 0)]);
     let row = lsp_row(&app, "lua");
     assert_eq!(row.tool, "lua-language-server");
     assert_eq!(row.warning.as_deref(), Some(t!("lsp-missing")));
@@ -219,11 +223,91 @@ fn lsp_languages_are_added_and_removed() {
     app.settings_add_lsp_language(winc_syntax::find("json").unwrap());
     assert!(matches!(
         &app.settings.editing,
-        Some((Setting::LspCommand("json"), _))
+        Some((Setting::LspCommand("json", 0), _))
     ));
     let row = lsp_row(&app, "json");
     assert!(row.unset);
     assert_eq!(row.detail, t!("settings-lsp-no-server"));
     paint(&mut app);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证同时运行的服务器：主服务器的菜单添加一行并弹出它的菜单，选定后与主服务器一起写入配置；
+/// 移除后只剩不配置时就会使用的服务器，配置随之删除。
+#[test]
+fn lsp_additional_servers_are_added_and_removed() {
+    let (mut app, dir, _) = lsp_settings_app(
+        "lsp-settings-extra",
+        &[
+            ("pyright-langserver", "exit 1"),
+            ("ruff", "echo 'ruff 0.8.0'"),
+        ],
+    );
+    show_page(&mut app);
+    app.settings_choose_lsp("python", 0, MenuCommand::LspAddServer);
+    assert_eq!(app.settings.listed.lsp, [("python", 0), ("python", 1)]);
+    assert!(lsp_row(&app, "python").removable.eq(&false));
+    let extra = app
+        .settings
+        .tool_row(Setting::LspCommand("python", 1))
+        .unwrap();
+    assert!(extra.unset && extra.removable);
+    assert_eq!(extra.detail, t!("settings-lsp-extra-unset"));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|menu| &menu.target),
+        Some(MenuTarget::LspServer("python", 1))
+    ));
+
+    app.run_menu_command(MenuCommand::LspServerChoice(server("ruff")));
+    assert_eq!(
+        app.config.lsp_commands["python"],
+        ["pyright-langserver --stdio", "ruff server"]
+    );
+    let extra = app
+        .settings
+        .tool_row(Setting::LspCommand("python", 1))
+        .unwrap();
+    assert_eq!(extra.tool, "ruff");
+
+    app.settings_choose_lsp("python", 1, MenuCommand::ToolRemove);
+    assert!(!app.config.lsp_commands.contains_key("python"));
+    assert_eq!(app.settings.listed.lsp, [("python", 0)]);
+    assert_eq!(app.settings.selected, Setting::LspCommand("python", 0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 没有内置服务器的语言清空主服务器时，由下一个服务器接替，同时运行的服务器不随之删除。
+#[test]
+fn clearing_a_custom_primary_keeps_the_other_servers() {
+    let (mut app, dir, _) = lsp_settings_app("lsp-settings-clear-primary", &[]);
+    show_page(&mut app);
+    let commands = vec!["/opt/a-ls".to_owned(), "/opt/b-ls".to_owned()];
+    app.config.lsp_commands.insert("json".into(), commands);
+    app.settings_commit_lsp("json", 0, None);
+    assert_eq!(app.config.lsp_commands["json"], ["/opt/b-ls"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证「编辑服务器设置…」：按找到的程序命名，在配置文件中写入空的一项，打开配置文件并选中
+/// 这一项的名字。
+#[test]
+fn lsp_server_settings_open_in_the_settings_file() {
+    let (mut app, dir, _) = lsp_settings_app("lsp-settings-edit", &[("my-ls", "exit 0")]);
+    let path = dir.join("config.json");
+    app.store.config_path = Some(path.clone());
+    let command = vec!["my-ls --stdio".to_owned()];
+    app.config.lsp_commands.insert("python".into(), command);
+    show_page(&mut app);
+    app.settings.selected = Setting::LspCommand("python", 0);
+    app.settings_open_menu(Setting::LspCommand("python", 0));
+    shoot_if_asked(&mut app, "lsp-server-settings-menu");
+    app.run_menu_command(MenuCommand::LspServerSettings);
+    shoot_if_asked(&mut app, "lsp-server-settings-file");
+    assert_eq!(app.config.lsp_servers.keys().collect::<Vec<_>>(), ["my-ls"]);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.path.as_deref(), Some(path.as_path()));
+    let (from, to) = (doc.selection.from(), doc.selection.to());
+    let rope = doc.text().rope().unwrap();
+    assert_eq!(rope.slice(from..to).to_string(), "\"my-ls\"");
+    std::fs::remove_dir_all(dir).unwrap();
 }

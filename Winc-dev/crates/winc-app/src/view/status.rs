@@ -253,8 +253,20 @@ fn draw_content(
         let arrow = (x + icon + text_w + 7.0, cy);
         icons::chevron(frame, arrow, 5.5, Direction::Down, fade(p.text_dim), clip);
     }
-    // 文字中的图标记号换成错误、警告图标，颜色与行号栏的问题圆点相同。
     let mut x = x + icon;
+    if key == StatusKey::Branch {
+        // 分支名后面和上游差的提交数：落后蓝色、领先绿色，其余文字的颜色不变。
+        let (name, counts, rest) = branch_parts(text);
+        x = ui_text_small(frame, app, x, bar, name, fade(ink), clip);
+        if !counts.is_empty() {
+            x += frame.measure(Font::ui(app.fonts.ui_small), " ");
+        }
+        let paint = |side| fade(git::track::ink(p, side));
+        x = git::track::draw(frame, app, (x, bar), &counts, clip, paint);
+        ui_text_small(frame, app, x, bar, rest, fade(ink), clip);
+        return;
+    }
+    // 文字中的图标记号换成错误、警告图标，颜色与行号栏的问题圆点相同。
     let mut rest = text;
     while let Some(at) = rest.find([ERROR_MARK, WARNING_MARK]) {
         x = ui_text_small(frame, app, x, bar, &rest[..at], fade(ink), clip);
@@ -459,9 +471,11 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
                 }
             })
             .flat_map(|at| t.group_tabs(at))
-            .filter_map(|tab| tab.unseen);
-        if let Some(failed) = unseen.reduce(|a, b| a || b) {
-            let dot = if failed { p.error } else { p.accent };
+            .filter_map(|tab| tab.group_mark())
+            .filter(|&mark| mark != crate::app::terminal::TabMark::Busy);
+        // 收起的终端里最要紧的一个点：运行中的不算。
+        if let Some(mark) = unseen.min() {
+            let dot = terminal::mark_color(p, mark);
             let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
             frame.rect_clipped(at, 2.5, dot.alpha(opacity), bar);
         }
@@ -470,6 +484,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         }
     }
 
+    draw_other_terminal_toggle(app, frame, bar, &mut right, &mut status_hits);
     draw_git_panel_toggle(app, frame, bar, &mut right, &mut status_hits);
 
     // 远程模块开着时终端开关左边是连接远端主机的按钮：点击打开主机面板。打开的目录在远端
@@ -903,20 +918,41 @@ fn draw_command_line(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.status = Vec::new();
 }
 
-/// 状态栏上的分支：分支名（分离头指针时是提交号），领先、落后时加上 ↑、↓ 和提交数。
+/// 状态栏上的分支：分支名（分离头指针时是提交号），和上游有差异时加上落后的 `↓N`、领先的
+/// `↑M`。
 fn branch_label(status: &winc_editor::git::Status) -> Option<String> {
     use winc_editor::git::Head;
     let mut label = match status.head.as_ref()? {
         Head::Branch(name) => name.clone(),
         Head::Detached(oid) => format!("({oid})"),
     };
-    if status.ahead > 0 {
-        label.push_str(&format!(" ↑{}", status.ahead));
-    }
-    if status.behind > 0 {
-        label.push_str(&format!(" ↓{}", status.behind));
+    for count in git::track::counts(status.ahead, status.behind) {
+        label.push(' ');
+        label.push_str(&count.text);
     }
     Some(label)
+}
+
+/// 把 [`branch_label`] 写出的文字（其后可以接着 ` · ` 和正在做的事）拆成分支名、提交数和其余
+/// 的文字。Git 的分支名里没有空格，名字之后以空格隔开的 `↓N`、`↑M` 就是提交数。
+fn branch_parts(text: &str) -> (&str, Vec<git::track::Count>, &str) {
+    let name = text.split(' ').next().unwrap_or_default();
+    let mut rest = &text[name.len()..];
+    let mut counts = Vec::new();
+    while let Some(word) = rest.strip_prefix(' ') {
+        let word = word.split(' ').next().unwrap_or_default();
+        let side = match word.chars().next() {
+            Some('↓') => git::track::Side::Behind,
+            Some('↑') => git::track::Side::Ahead,
+            _ => break,
+        };
+        counts.push(git::track::Count {
+            text: word.to_owned(),
+            side,
+        });
+        rest = &rest[1 + word.len()..];
+    }
+    (name, counts, rest)
 }
 
 /// 在 `right` 左边排一个墨迹宽 `ink` 的图标按钮，`right` 左移该宽度与 [`ICON_GAP`]（乘以
@@ -957,6 +993,39 @@ fn draw_missed_notices(
     }
 }
 
+/// 绘制状态栏上另一侧终端面板的开关：该面板中有终端时位于终端面板的开关左边，图标是该面板所在
+/// 一侧（右侧或下方）的面板，面板开着时亮，否则灰；出现、消失的方式与终端开关相同。`right` 是
+/// 左边剩下的右沿，画完后左移；位置记入 `hits`。
+fn draw_other_terminal_toggle(
+    app: &App,
+    frame: &mut Frame<'_>,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    use crate::app::terminal::Dock;
+    let p = &*app.palette;
+    let enabled = app.other_terminal_button();
+    let share = app.motion.module_fx.other_terminal.share(enabled);
+    if share <= 0.0 {
+        return;
+    }
+    let opacity = app.motion.module_fx.other_terminal.opacity(enabled);
+    let item = StatusItem::OtherTerminal;
+    let (pill, center) = icon_slot(bar, right, BOX_INK, share);
+    let hovered = enabled && app.pointer.hover == Hover::Status(item);
+    frame.with_opacity(opacity, |frame| {
+        draw_button(frame, p, pill, bar, hovered, false);
+    });
+    let lit = app.terminal.other.open || hovered;
+    let color = if lit { p.text } else { p.text_muted };
+    let side = app.dock_right(Dock::Other);
+    icons::panel(frame, center, side, color.alpha(opacity), bar);
+    if enabled {
+        hits.push((pill, item));
+    }
+}
+
 /// 绘制状态栏上 Git 面板的开关：日志在 Git 面板中时位于终端开关左边，面板显示着时图标亮，否则
 /// 灰；出现、消失的方式与终端开关相同。`right` 是左边剩下的右沿，画完后左移；位置记入 `hits`。
 fn draw_git_panel_toggle(
@@ -986,3 +1055,6 @@ fn draw_git_panel_toggle(
         hits.push((pill, item));
     }
 }
+
+#[cfg(test)]
+mod tests;

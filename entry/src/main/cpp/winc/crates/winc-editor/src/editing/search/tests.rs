@@ -137,6 +137,27 @@ fn no_early_wrap_while_incomplete() {
 }
 
 #[test]
+fn the_frame_after_a_key_leaves_the_search_where_the_key_paused_it() {
+    let doc = Document::from_text(DocumentId(1), &"x\n".repeat(1_000_000));
+    let mut search = query("x");
+    let frame = |search: &mut Search| {
+        search.begin_frame();
+        search.update(&doc);
+        search.end_frame();
+        search.searched_lines()
+    };
+    search.update(&doc);
+    let paused = search.searched_lines();
+    assert_eq!(frame(&mut search), paused);
+    assert!(frame(&mut search) > paused);
+
+    // 按键之后条件又变了：这一帧照常查找新的条件。
+    search.update(&doc);
+    search.query = "X".into();
+    assert!(frame(&mut search) > 0);
+}
+
+#[test]
 fn plain_text_folds_case_like_regex() {
     // 不区分大小写时，纯文本与正则按相同的 Unicode 简单大小写折叠：Σ、σ、ς 视为同一字母，
     // 开尔文符号视为 k，长 s（ſ）视为 s；İ、ß 没有一对一的折叠，因此不视为 i、ss。

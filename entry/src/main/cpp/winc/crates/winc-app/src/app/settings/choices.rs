@@ -186,25 +186,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 设置分栏时预览所在的一侧，并更新布局及配置文件。
-    pub(in crate::app) fn set_split_preview_position(&mut self, left: bool) {
-        self.config.split_preview_left = Some(left);
-        self.relayout();
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 设置大纲的位置：`right` 为编辑区右侧单独的一栏，否则为侧栏文件视图的底部。放到右侧时
-    /// 展开大纲，选完就能看到它的新位置。
-    pub(in crate::app) fn set_outline_position(&mut self, right: bool) {
-        self.config.outline_right = Some(right);
-        if right {
-            self.panels.outline.open = true;
-            self.panels.outline.motion = None;
-        }
-        if self.focus == Focus::Outline {
-            self.focus = Focus::Editor;
-        }
+    /// 设置分栏时预览所在的位置，并更新布局及配置文件。
+    pub(in crate::app) fn set_split_preview_position(
+        &mut self,
+        position: winc_config::SplitPosition,
+    ) {
+        self.config.split_preview_position = Some(position);
         self.relayout();
         self.save_config();
         self.request_redraw();

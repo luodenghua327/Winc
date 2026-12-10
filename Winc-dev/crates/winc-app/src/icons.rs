@@ -576,6 +576,19 @@ pub fn compare(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, Icon::Compare, center, 12.0, STROKE, color, clip);
 }
 
+/// 绘制「交换两方」图标，约 12×12：方向相反的两个横箭头。
+pub fn swap(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::ArrowLeftRight,
+        center,
+        12.0,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
 /// 绘制小号分支图标，约 10×10：图形与 `git` 相同，用于状态栏与侧栏分支名旁的小号文字。
 pub fn branch_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::GitBranch, center, 10.08, 1.25, color, clip);
@@ -749,15 +762,28 @@ pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
     draw(frame, icon, center, FRAME, STROKE, color, clip);
 }
 
-/// 按缩放倍数 `k` 绘制 `split` 图标，用于出现与消失的动画。
+/// 按缩放倍数 `k` 绘制分栏图标，用于出现与消失的动画：`rows` 为真时是上下分栏（与
+/// [`single_column`] 同一图形），否则是 [`split`]。
 ///
-/// 线宽不变，坐标不取整；`k` 不小于 1 时直接调用 `split` 绘制原尺寸图标。
-pub fn split_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
+/// 线宽不变，坐标不取整；`k` 不小于 1 时绘制原尺寸图标。
+pub fn split_scaled(
+    frame: &mut Frame<'_>,
+    center: (f32, f32),
+    k: f32,
+    rows: bool,
+    color: Color,
+    clip: Rect,
+) {
     if k >= 1.0 {
-        return split(frame, center, color, clip);
+        let draw_full = if rows { single_column } else { split };
+        return draw_full(frame, center, color, clip);
     }
-    let (icon, extent) = (Icon::SplitView, FRAME * k);
-    draw(frame, icon, center, extent, STROKE, color, clip);
+    let icon = if rows {
+        Icon::SingleColumn
+    } else {
+        Icon::SplitView
+    };
+    draw(frame, icon, center, FRAME * k, STROKE, color, clip);
 }
 
 /// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。

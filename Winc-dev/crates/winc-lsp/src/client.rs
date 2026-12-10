@@ -6,8 +6,6 @@ mod writer;
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::PathBuf;
-use std::process::Command;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use ropey::Rope;
 
+use crate::transport::{Launch, Setup};
 use crate::{
     Capabilities, Change, Completion, CompletionItem, CompletionTrigger, Diagnostics, Hover,
     Location, LogMessage, Position, Progress, RpcError,
@@ -131,6 +130,10 @@ pub enum Event {
     },
     /// 服务器要求重新请求全部文档的语义标记（`workspace/semanticTokens/refresh`）。
     SemanticRefresh,
+    /// 服务器要求重新请求全部文档的内联提示（`workspace/inlayHint/refresh`）。
+    InlayRefresh,
+    /// Vue 语言服务器请求客户端代为执行 tsserver 命令，须以 [`Client::tsserver_response`] 回复。
+    TsserverRequest(crate::TsserverRequest),
     /// 服务器请求应用文本修改。
     ApplyEdit {
         /// 必须在回应中使用的协议标识。
@@ -156,25 +159,27 @@ pub struct Client {
 }
 
 impl Client {
-    /// 在后台准备并启动命令，以根目录为工作目录。每组待取事件只调用一次唤醒回调。
+    /// 在后台准备并启动服务器，按 `setup` 初始化。每组待取事件只调用一次唤醒回调。
     ///
-    /// 命令在后台准备，可在其中解析登录环境与查找程序。根目录必须为本机绝对路径。
+    /// `launch` 在后台调用，可在其中解析登录环境与查找程序；给出本机命令时以项目根目录为工作
+    /// 目录启动，也可以给出调用方已启动的进程。
     ///
     /// # Errors
     ///
-    /// 创建后台线程失败时返回错误。命令准备或启动失败通过停止事件返回。
+    /// 创建后台线程失败时返回错误。准备或启动失败通过停止事件返回。
     pub fn start(
-        root: PathBuf,
-        command: impl FnOnce() -> io::Result<Command> + Send + 'static,
+        mut setup: Setup,
+        launch: impl FnOnce() -> io::Result<Launch> + Send + 'static,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (client, recv) = Self::channel(wake);
+        *lock(&client.shared.settings) = setup.settings.take();
         let shared = Arc::clone(&client.shared);
         let send = client.send.clone();
         std::thread::Builder::new()
             .name("winc-lsp-writer".into())
             .spawn(move || {
-                let result = writer::process(root, command, send, &recv, &shared);
+                let result = writer::process(setup, launch, send, &recv, &shared);
                 shared.finish(result.err().map(|error| error.to_string()));
             })?;
         Ok(client)
@@ -193,6 +198,7 @@ impl Client {
             }),
             notify: Condvar::new(),
             log: Mutex::default(),
+            settings: Mutex::default(),
             #[cfg(test)]
             watch_wakeups: AtomicUsize::new(0),
             #[cfg(test)]
@@ -322,6 +328,28 @@ impl Client {
         let _ = self.send.send(Input::EditReply(id, result));
     }
 
+    /// 以 `request` 的序号回复 Vue 服务器的 tsserver 请求；`body` 为应答体的 JSON 原文，执行失败时
+    /// 为 `None`。Vue 服务器等待回复才继续处理当前请求，因此失败时同样回复。
+    pub fn tsserver_response(&self, request: &crate::TsserverRequest, body: Option<&str>) {
+        let body = body.unwrap_or("null");
+        let pair = format!("[{},{body}]", request.id);
+        let params = if request.nested {
+            format!("[{pair}]")
+        } else {
+            pair
+        };
+        let message =
+            format!(r#"{{"jsonrpc":"2.0","method":"tsserver/response","params":{params}}}"#);
+        let _ = self.send.send(Input::Reply(message));
+    }
+
+    /// 改用设置 `settings`（JSON 对象的原文，调用方保证其合法；`None` 为没有设置）：之后服务器的
+    /// 查询按新的设置应答，并通知服务器设置已变化；尚未初始化时在初始化后通知。
+    pub fn configure(&self, settings: Option<String>) {
+        *lock(&self.shared.settings) = settings;
+        let _ = self.send.send(Input::Configure);
+    }
+
     /// 发起关闭握手。服务器在时限内没有退出时，后台线程会终止进程。
     pub fn shutdown(&self) {
         let mut state = lock(&self.shared.state);
@@ -444,6 +472,9 @@ struct Shared {
     notify: Condvar,
     /// 服务器标准错误的最近一段原始字节。
     log: Mutex<VecDeque<u8>>,
+    /// 服务器查询的设置的 JSON 原文（见 [`Setup::settings`]）：创建客户端时填入，由
+    /// [`Client::configure`] 更新。
+    settings: Mutex<Option<String>>,
     /// 测试中统计监控线程的唤醒次数。
     #[cfg(test)]
     watch_wakeups: AtomicUsize,
@@ -549,12 +580,14 @@ enum Input {
     Initialized(Result<Capabilities, String>),
     /// 关闭响应的确认或错误说明。
     ShutdownReply(Result<(), String>),
-    /// 要发回服务器的请求响应，已编码为 JSON。
+    /// 要发给服务器的请求响应或通知，已编码为 JSON。
     Reply(String),
     /// 待编码的工作区编辑应答。
     EditReply(crate::ServerRequestId, Result<(), String>),
     /// 已编码的文件变化通知。
     Watched(String),
+    /// 设置已更新，通知服务器。
+    Configure,
     /// 读取结束或收集线程发现连接无法继续。
     Closed(io::Result<()>),
 }

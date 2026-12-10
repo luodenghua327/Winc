@@ -426,7 +426,27 @@ fn format_commands_toggle_inline_marks_in_the_live_preview() {
     assert!(app.run_action(Action::MarkdownHighlight));
     settle(&mut app);
     assert!(doc_text(&app).starts_with("正文 粗体 字\n"));
+    // VS Code 方案中加粗与侧栏开关同键：有选区时加粗，没有时切换侧栏；IDEA 方案照常加粗。
+    use crate::keymap::{KeyCode, Lookup, Mods, Preset, Stroke};
+    let mods = if cfg!(target_os = "macos") {
+        Mods::META
+    } else {
+        Mods::CTRL
+    };
+    let b = Stroke {
+        key: KeyCode::Char('b'),
+        mods,
+    };
+    let first = |app: &App| match app.lookup_shortcut(b, None) {
+        Lookup::Run(actions) => actions.first().copied(),
+        _ => None,
+    };
+    crate::keymap::install(Preset::VsCode, &Default::default());
+    assert_eq!(first(&app), Some(Action::MarkdownBold));
     put_caret(&mut app, "字", true);
+    assert_eq!(first(&app), Some(Action::ToggleSidebar));
+    crate::keymap::install(Preset::Idea, &Default::default());
+    assert_eq!(first(&app), Some(Action::MarkdownBold));
     assert!(app.run_action(Action::MarkdownCode));
     assert_eq!(with_caret(&app), "正文 粗体 字`|`\n\n```\ncode\n```\n");
     app.run(winc_editor::Command::Undo);

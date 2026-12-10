@@ -29,8 +29,9 @@ pub struct Listed {
     pub theme_import: Option<bool>,
     /// 「修复工具」一组列出的语言 id。
     pub fix: Vec<&'static str>,
-    /// 「服务器」一组列出的语言 id：配置了命令的、内置服务器已安装的，以及在设置中加入的语言。
-    pub lsp: Vec<&'static str>,
+    /// 「服务器」一组列出的各行：（语言 id，该语言的第几个服务器）。语言包括配置了命令的、内置
+    /// 服务器已安装的，以及在设置中加入的。
+    pub lsp: Vec<(&'static str, usize)>,
     /// 「快捷键冲突」一组列出的键：与 `Ctrl` 组合、Vim 有命令、编辑区也有快捷键的字符；Vim 模式
     /// 关闭时为空，不列出这一组。
     pub vim_keys: Vec<char>,
@@ -81,6 +82,8 @@ pub enum Setting {
     ConfirmClose,
     /// macOS 上关闭最后一个窗口时退出应用（`editor.quitOnLastWindowClose`）。
     QuitOnLastWindowClose,
+    /// 没有打开目录的窗口关闭最后一个标签后随之关闭（`editor.closeWhenEmpty`）。
+    CloseWhenEmpty,
     /// 启动时打开上次退出时打开的目录和标签。
     RestoreFolder,
     /// 启动时没有可恢复的内容时新建文件（`editor.newFileOnStartup`）。
@@ -150,6 +153,8 @@ pub enum Setting {
     FullTabNames,
     /// 双击编辑器的标签时关闭该标签（`editor.closeTabOnDoubleClick`）。
     CloseTabOnDoubleClick,
+    /// 双击标签栏的空白处新建未命名文件（`editor.newFileOnDoubleClick`）。
+    NewFileOnDoubleClick,
     /// 记住窗口大小和位置。
     RestoreWindow,
     /// 播放界面的过渡动画。
@@ -166,6 +171,8 @@ pub enum Setting {
     CompactFolders,
     /// 文件树的排序方式（`tree.sortOrder`）。
     TreeSortOrder,
+    /// 鼠标停在文件树的文件上时显示大小和修改时间（`tree.showDetails`）。
+    TreeDetails,
     /// 文件树、快速打开和全局搜索排除的条目（`files.exclude`）。
     FilesExclude,
     /// 切换、打开文件时在文件树中定位该文件。
@@ -184,6 +191,8 @@ pub enum Setting {
     MarkdownSize,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
+    /// Markdown 预览中段落里的单个换行按空格连接（`markdown.strictLineBreaks`）。
+    MarkdownStrictBreaks,
     /// Markdown 预览左侧显示标题目录（`markdown.outline`）。
     MarkdownOutline,
     /// Markdown 预览显示块把手：拖动排序、在上下插入新块（`markdown.drag`）。
@@ -234,6 +243,10 @@ pub enum Setting {
     Zoom,
     /// 用系统的标题栏和边框，而不是由应用在顶栏中绘制窗口按钮（macOS 以外的平台）。
     SystemTitleBar,
+    /// 保存时删除行尾空白（`files.trimTrailingWhitespace`）。
+    TrimTrailingWhitespace,
+    /// 保存时在文件末尾补换行（`files.insertFinalNewline`）。
+    InsertFinalNewline,
     /// 保存时格式化。
     FormatOnSave,
     /// 保存时修复问题。
@@ -244,8 +257,10 @@ pub enum Setting {
     FormatCommand(&'static str),
     /// 为所有项目直接启动语言服务器，不再询问。
     LspAutoStart,
-    /// 某种语言（语言 id）的语言服务器命令。
-    LspCommand(&'static str),
+    /// 显示语言服务器的内联提示。
+    LspInlayHints,
+    /// 某种语言（语言 id）的第几个语言服务器（从 0 起，0 为主服务器）的命令。
+    LspCommand(&'static str, usize),
     /// 语言服务器一组下面的「添加语言…」。
     AddLspLanguage,
     /// 某种语言（语言 id）的修复命令。
@@ -288,6 +303,8 @@ pub enum Setting {
     TerminalRightClick,
     /// 关闭仍有程序运行的终端标签前确认。
     TerminalConfirmClose,
+    /// 重新打开目录时终端先显示上次的输出（`terminal.restoreOutput`）。
+    TerminalRestoreOutput,
     /// 用户未设置提示符时使用 winc 的提示符。
     TerminalPrompt,
     /// 注入 shell 集成，按命令分块。
@@ -383,7 +400,7 @@ impl Setting {
         let has = |text: &str| text.to_lowercase().contains(query);
         // 语言服务器的一行同样按内置服务器的名称查找。
         let server = match self {
-            Setting::LspCommand(id) => winc_lsp::servers_for(id).any(|server| has(server.name)),
+            Setting::LspCommand(id, _) => winc_lsp::servers_for(id).any(|server| has(server.name)),
             _ => false,
         };
         server || has(self.label()) || self.description().is_some_and(|text| has(&text))
@@ -435,6 +452,7 @@ impl Setting {
             S::HotExit => "editor.hotExit",
             S::ConfirmClose => "editor.confirmClose",
             S::QuitOnLastWindowClose => "editor.quitOnLastWindowClose",
+            S::CloseWhenEmpty => "editor.closeWhenEmpty",
             S::RestoreFolder => "editor.restoreFolder",
             S::NewFileOnStartup => "editor.newFileOnStartup",
             S::DefaultLanguage => "editor.defaultLanguage",
@@ -464,6 +482,7 @@ impl Setting {
             S::StatusBar => "editor.statusBar",
             S::FullTabNames => "editor.fullTabNames",
             S::CloseTabOnDoubleClick => "editor.closeTabOnDoubleClick",
+            S::NewFileOnDoubleClick => "editor.newFileOnDoubleClick",
             S::RestoreWindow => "editor.restoreWindow",
             S::SmoothScrolling => "editor.smoothScrolling",
             S::DropFolder => "editor.dropFolder",
@@ -483,6 +502,7 @@ impl Setting {
             S::BackgroundOpacity => "ui.backgroundOpacity",
             S::CompactFolders => "tree.compactFolders",
             S::TreeSortOrder => "tree.sortOrder",
+            S::TreeDetails => "tree.showDetails",
             S::FilesExclude => "files.exclude",
             S::AutoReveal => "tree.autoReveal",
             S::PreviewOnClick => "tree.previewOnClick",
@@ -492,6 +512,7 @@ impl Setting {
             S::MarkdownFont => "markdown.font",
             S::MarkdownSize => "markdown.size",
             S::MarkdownLineNumbers => "markdown.lineNumbers",
+            S::MarkdownStrictBreaks => "markdown.strictLineBreaks",
             S::MarkdownOutline => "markdown.outline",
             S::MarkdownDrag => "markdown.drag",
             S::MarkdownShortcuts => "markdown.shortcuts",
@@ -504,8 +525,11 @@ impl Setting {
             S::LatexFocus => "latex.focusMode",
             S::CheckUpdates => "update.autoCheck",
             S::Proxy => "network.proxy",
+            S::TrimTrailingWhitespace => "files.trimTrailingWhitespace",
+            S::InsertFinalNewline => "files.insertFinalNewline",
             S::FormatOnSave => "format.onSave",
             S::LspAutoStart => "lsp.autoStart",
+            S::LspInlayHints => "lsp.inlayHints",
             S::FixOnSave => "format.fixOnSave",
             S::SkipOnSave => "format.onSaveExclude",
             S::TerminalShell => "terminal.shell",
@@ -519,6 +543,7 @@ impl Setting {
             S::TerminalCopyOnSelect => "terminal.copyOnSelect",
             S::TerminalRightClick => "terminal.rightClick",
             S::TerminalConfirmClose => "terminal.confirmClose",
+            S::TerminalRestoreOutput => "terminal.restoreOutput",
             S::TerminalPrompt => "terminal.prompt",
             S::TerminalShellIntegration => "terminal.shellIntegration",
             S::TerminalApplicationPriority => "terminal.applicationPriority",
@@ -554,7 +579,7 @@ impl Setting {
             | S::FixCommand(_)
             | S::AddLanguage
             | S::AddLspLanguage
-            | S::LspCommand(_) => return None,
+            | S::LspCommand(..) => return None,
             // 各请求头合在 `ai.headers` 一项中，清空值即移除这一项。
             S::AiHeader(_) | S::AddAiHeader => return None,
             // 各键的归属合在 `vim.handleKeys` 一项中，逐键改写和恢复默认。
@@ -598,6 +623,7 @@ impl Setting {
             Setting::HotExit => t!("settings-hot-exit"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window-close"),
+            Setting::CloseWhenEmpty => t!("settings-close-when-empty"),
             Setting::RestoreFolder => t!("settings-restore-folder"),
             Setting::NewFileOnStartup => t!("settings-new-file-on-startup"),
             Setting::DefaultLanguage => t!("settings-default-language"),
@@ -631,6 +657,7 @@ impl Setting {
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::FullTabNames => t!("settings-full-tab-names"),
             Setting::CloseTabOnDoubleClick => t!("settings-close-tab-on-double-click"),
+            Setting::NewFileOnDoubleClick => t!("settings-new-file-on-double-click"),
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::Animations => t!("settings-animations"),
             Setting::SmoothScrolling => t!("settings-smooth-scrolling"),
@@ -641,6 +668,7 @@ impl Setting {
             Setting::OutlinePosition => t!("settings-outline-position"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::TreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::TreeDetails => t!("settings-tree-details"),
             Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::AutoReveal => t!("settings-auto-reveal"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
@@ -650,6 +678,7 @@ impl Setting {
             Setting::MarkdownFont => t!("settings-markdown-font"),
             Setting::MarkdownSize => t!("settings-markdown-size"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
+            Setting::MarkdownStrictBreaks => t!("settings-markdown-strict-breaks"),
             Setting::MarkdownOutline => t!("settings-markdown-outline"),
             Setting::MarkdownDrag => t!("settings-markdown-drag"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
@@ -667,11 +696,14 @@ impl Setting {
             Setting::License => t!("settings-license"),
             Setting::Updates => t!("settings-updates"),
             Setting::ReleaseNotes => t!("settings-release-notes"),
+            Setting::TrimTrailingWhitespace => t!("settings-trim-trailing-whitespace"),
+            Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::FormatOnSave => t!("settings-format-on-save"),
             Setting::FixOnSave => t!("settings-fix-on-save"),
             Setting::SkipOnSave => t!("settings-skip-on-save"),
             Setting::LspAutoStart => t!("settings-lsp-auto-start"),
-            Setting::FormatCommand(id) | Setting::FixCommand(id) | Setting::LspCommand(id) => {
+            Setting::LspInlayHints => t!("settings-lsp-inlay-hints"),
+            Setting::FormatCommand(id) | Setting::FixCommand(id) | Setting::LspCommand(id, _) => {
                 winc_syntax::find(id).map_or(id, |l| l.name)
             }
             Setting::VimKey(c) => ctrl_label(c),
@@ -696,6 +728,7 @@ impl Setting {
             Setting::TerminalCopyOnSelect => t!("settings-terminal-copy-on-select"),
             Setting::TerminalRightClick => t!("settings-terminal-right-click"),
             Setting::TerminalConfirmClose => t!("settings-terminal-confirm-close"),
+            Setting::TerminalRestoreOutput => t!("settings-terminal-restore-output"),
             Setting::TerminalPrompt => t!("settings-terminal-prompt"),
             Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
             Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
@@ -768,6 +801,7 @@ impl Setting {
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
             Setting::QuitOnLastWindowClose => Some(t!("settings-quit-on-last-window-close-desc")),
+            Setting::CloseWhenEmpty => Some(t!("settings-close-when-empty-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
             Setting::NewFileOnStartup => Some(t!("settings-new-file-on-startup-desc")),
             Setting::DefaultLanguage => Some(t!("settings-default-language-desc")),
@@ -788,6 +822,7 @@ impl Setting {
             Setting::OutlinePosition => Some(t!("settings-outline-position-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::TreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::TreeDetails => Some(t!("settings-tree-details-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::AutoReveal => Some(t!("settings-auto-reveal-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
@@ -809,6 +844,7 @@ impl Setting {
             Setting::StatusBar => Some(t!("settings-status-bar-desc")),
             Setting::FullTabNames => Some(t!("settings-full-tab-names-desc")),
             Setting::CloseTabOnDoubleClick => Some(t!("settings-close-tab-on-double-click-desc")),
+            Setting::NewFileOnDoubleClick => Some(t!("settings-new-file-on-double-click-desc")),
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::Animations => Some(t!("settings-animations-desc")),
             Setting::SmoothScrolling => Some(t!("settings-smooth-scrolling-desc")),
@@ -822,6 +858,7 @@ impl Setting {
             Setting::TextWidth => Some(t!("settings-text-width-desc")),
             Setting::SplitPreviewPosition => Some(t!("settings-split-preview-position-desc")),
             Setting::MarkdownLineNumbers => Some(t!("settings-markdown-line-numbers-desc")),
+            Setting::MarkdownStrictBreaks => Some(t!("settings-markdown-strict-breaks-desc")),
             Setting::MarkdownOutline => Some(t!("settings-markdown-outline-desc")),
             Setting::MarkdownDrag => Some(t!("settings-markdown-drag-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
@@ -837,10 +874,13 @@ impl Setting {
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::Keymap => Some(t!("settings-keys-keymap-description")),
             Setting::KeyMatches => Some(t!("settings-key-matches-desc")),
+            Setting::TrimTrailingWhitespace => Some(t!("settings-trim-trailing-whitespace-desc")),
+            Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::FormatOnSave => Some(t!("settings-format-on-save-desc")),
             Setting::FixOnSave => Some(t!("settings-fix-on-save-desc")),
             Setting::SkipOnSave => Some(t!("settings-skip-on-save-desc")),
             Setting::LspAutoStart => Some(t!("settings-lsp-auto-start-desc")),
+            Setting::LspInlayHints => Some(t!("settings-lsp-inlay-hints-desc")),
             Setting::GitModule => Some(t!("settings-git-module-desc")),
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::LspModule => Some(t!("settings-lsp-module-desc")),
@@ -882,6 +922,7 @@ impl Setting {
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
             Setting::TerminalRightClick => Some(t!("settings-terminal-right-click-desc")),
             Setting::TerminalConfirmClose => Some(t!("settings-terminal-confirm-close-desc")),
+            Setting::TerminalRestoreOutput => Some(t!("settings-terminal-restore-output-desc")),
             Setting::TerminalPrompt => Some(t!("settings-terminal-prompt-desc")),
             Setting::TerminalShellIntegration => {
                 Some(t!("settings-terminal-shell-integration-desc"))

@@ -21,10 +21,15 @@ use crate::document::{Document, DocumentId};
 pub const MAX_MATCHES: usize = 10_000;
 /// 相邻检查点之间的匹配数，使窗口能覆盖两个检查点之间的匹配。
 const CHECKPOINT_INTERVAL: usize = MAX_MATCHES / 2;
-/// 单次 `update` 的搜索时间上限（毫秒）。
+/// 续查时单次查找的时间上限（毫秒）。
 ///
 /// 取自调参：限制一次调用阻塞界面的时间。
-const SLICE: Duration = Duration::from_millis(8);
+pub const SLICE: Duration = Duration::from_millis(8);
+/// 查询、选项或内容变化后第一次查找的时间上限（毫秒）。
+///
+/// 这一次夹在按键与出帧之间：加上绘制不超过 120 Hz 下半个刷新间隔（约 4 ms），没查完的部分
+/// 在之后的帧里按 [`SLICE`] 继续。
+pub const FIRST_SLICE: Duration = Duration::from_millis(3);
 /// 检查一次时钟之间处理的行数（行）。
 ///
 /// 避免每行都读取时钟。
@@ -116,6 +121,12 @@ pub struct Search {
     error: Option<String>,
     /// 搜索未完成时的断点，下次 `update` 从这里继续；已完成时为 `None`。
     resume: Option<Resume>,
+    /// 查询、选项或内容变化后还没有查过，下一次只用 [`FIRST_SLICE`]。
+    fresh: bool,
+    /// 上一帧之后已经查过一次。
+    scanned: bool,
+    /// 本帧只处理变化，不续查（见 [`Self::begin_frame`]）。
+    holding: bool,
     /// 断点用于重新填充窗口，此时不修改总数和匹配行。
     refilling: bool,
     /// 每隔 `CHECKPOINT_INTERVAL` 处匹配的断点，下标由间距确定。
@@ -319,6 +330,7 @@ impl Search {
             }
         }
         self.compiled = Some((self.query.clone(), options));
+        self.fresh = true;
         self.restart();
     }
 
@@ -397,7 +409,21 @@ impl Search {
         self.resume = self.matcher.is_some().then(Resume::default);
     }
 
-    /// 按当前条件更新匹配结果，单次调用最多耗时 `SLICE`。
+    /// 开始绘制一帧前的查找，须与 [`Self::end_frame`] 成对调用。
+    ///
+    /// 上一帧之后已经查过（按键时的查找）时，本帧的 `update` 只处理内容和条件的变化，不续查：
+    /// 一次按键到出帧只占一个时间片。
+    pub fn begin_frame(&mut self) {
+        self.holding = std::mem::take(&mut self.scanned);
+    }
+
+    /// 结束绘制一帧前的查找。
+    pub fn end_frame(&mut self) {
+        self.holding = false;
+        self.scanned = false;
+    }
+
+    /// 按当前条件更新匹配结果；变化后的第一次最多耗时 [`FIRST_SLICE`]，续查最多 [`SLICE`]。
     ///
     /// 查询或选项变化时从头搜索；文档改动只丢弃改动所在行起的结果，从那一行继续搜索（见
     /// [`Document::unchanged_lines_since`]）；上次未搜完时从断点继续一个时间片。跨行查找（正则
@@ -420,12 +446,13 @@ impl Search {
                 _ => 0,
             };
             self.key = Some(key);
+            self.fresh = true;
             self.restart_from(kept, doc);
         }
         self.scan(doc.text(), !doc.text().is_large());
     }
 
-    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，单次调用最多耗时 `SLICE`。
+    /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，耗时上限同 [`Self::update`]。
     ///
     /// 快照不可修改，结果按（标签，版本，侧）区分，任一项变化时从头搜索。
     pub fn update_snapshot(&mut self, doc: &Document, side: usize, text: &ropey::Rope) {
@@ -437,6 +464,7 @@ impl Search {
         };
         if self.key != Some(key) {
             self.key = Some(key);
+            self.fresh = true;
             self.restart();
         }
         self.scan(text, true);
@@ -444,17 +472,26 @@ impl Search {
 
     /// 从上次的断点起继续搜索，跨行计数需要一次取得整篇文本。
     fn scan(&mut self, text: &impl Lines, multiline: bool) {
+        if self.holding && !self.fresh {
+            return;
+        }
+        let slice = if std::mem::take(&mut self.fresh) {
+            FIRST_SLICE
+        } else {
+            SLICE
+        };
         let (Some(from), Some(matcher)) = (self.resume.take(), &self.matcher) else {
             return;
         };
+        self.scanned = true;
         if matcher.is_multiline() {
             if multiline {
-                self.scan_joined(text, from);
+                self.scan_joined(text, from, slice);
             } else {
                 self.error = Some(t!("editor-find-large-multiline").to_owned());
             }
         } else {
-            self.scan_lines(text, from);
+            self.scan_lines(text, from, slice);
         }
         if self.resume.is_none() {
             self.refilling = false;
@@ -462,7 +499,7 @@ impl Search {
     }
 
     /// 单行计数与填充共用匹配断点，长行也可以在匹配之间暂停。
-    fn scan_lines(&mut self, text: &impl Lines, from: Resume) {
+    fn scan_lines(&mut self, text: &impl Lines, from: Resume, slice: Duration) {
         let matcher = self.matcher.as_ref().unwrap();
         let started = Instant::now();
         let (mut count, mut bytes) = (0, 0);
@@ -472,7 +509,7 @@ impl Search {
             count += 1;
             if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
                 bytes = 0;
-                if started.elapsed() >= SLICE {
+                if started.elapsed() >= slice {
                     paused = Some(Resume {
                         line: index,
                         pos: start,
@@ -491,7 +528,7 @@ impl Search {
             } else {
                 (0, start)
             };
-            let mut line_budget = SliceBudget::new(started, byte);
+            let mut line_budget = SliceBudget::new(started, slice, byte);
             let mut paused_in_line = false;
             let flow = matcher.find_all_from(line, &mut cursor, |s, e, before| {
                 let save = refilling || self.total < MAX_MATCHES;
@@ -553,13 +590,13 @@ impl Search {
 
     /// 在连接文本中按时间片计数，重新填充窗口时从检查点继续。暂停期间保留连接文本，下一片
     /// 从断点继续，不重新连接。
-    fn scan_joined(&mut self, text: &impl Lines, from: Resume) {
+    fn scan_joined(&mut self, text: &impl Lines, from: Resume, slice: Duration) {
         let matcher = self.matcher.as_ref().unwrap();
         let joined = self.joined_text.take().unwrap_or_else(|| {
             let (text, starts) = joined(text);
             Arc::new(JoinedText { text, starts })
         });
-        let mut budget = SliceBudget::new(Instant::now(), from.byte);
+        let mut budget = SliceBudget::new(Instant::now(), slice, from.byte);
         let mut cursor = from.cursor;
         let mut paused_at = None;
         let _ = matcher.find_all_from(&joined.text, &mut cursor, |s, e, before| {
@@ -932,6 +969,8 @@ impl Search {
 struct SliceBudget {
     /// 本次时间片开始的时刻。
     started: Instant,
+    /// 本次时间片的长度。
+    slice: Duration,
     /// 上次检查时间以来经过的匹配数。
     matches: usize,
     /// 上次检查时间时的字节偏移。
@@ -939,9 +978,10 @@ struct SliceBudget {
 }
 
 impl SliceBudget {
-    fn new(started: Instant, byte: usize) -> Self {
+    fn new(started: Instant, slice: Duration, byte: usize) -> Self {
         Self {
             started,
+            slice,
             matches: 0,
             byte,
         }
@@ -954,7 +994,7 @@ impl SliceBudget {
         }
         self.matches = 0;
         self.byte = byte;
-        self.started.elapsed() >= SLICE
+        self.started.elapsed() >= self.slice
     }
 }
 

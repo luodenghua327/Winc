@@ -7,6 +7,7 @@ git-version-too-old = Git { $version } is too old; some operations need { $minim
 git-status-unreadable = Couldn’t read the output of git status
 git-status-truncated = Too many changed files in the repository; only the first { $count } are shown
 git-push-no-remote = This repository has no remote configured
+git-branch-no-upstream = “{ $name }” has no upstream branch
 git-file-outside-repository = File isn’t in a Git repository
 git-run-failed = Git failed
 git-run-spawn-failed = Couldn’t run Git ({ $error })
@@ -44,6 +45,10 @@ git-branch-force-delete-confirm = Branch “{ $name }” isn’t fully merged. D
 git-branch-force-delete-confirm-detail = Commits that exist only on this branch may be lost.
 git-branch-force-delete-confirm-button = Delete Anyway
 git-branch-compare-with-current = Compare with Current Branch
+git-open-in-browser = Open in Browser
+git-copy-web-link = Copy Web Link
+git-web-link-copied = Copied web link
+git-web-link-failed = Couldn’t open the browser ({ $error })
 git-history-group = Commit History
 git-history-more = View Earlier Commits in Log
 git-history-card-time = { $relative } ({ $absolute })
@@ -86,6 +91,8 @@ git-stash-drop-confirm-button = Drop
 git-op-fetch = fetching
 git-op-pull = pulling
 git-op-push = pushing
+git-op-pull-branch = pulling “{ $name }”
+git-op-push-branch = pushing “{ $name }”
 git-op-sync = syncing
 git-op-stash = stashing changes
 git-op-ignore = adding “{ $pattern }” to .gitignore
@@ -310,6 +317,12 @@ git-compare-old = Old
 git-compare-new = New
 git-compare-no-differences = No differences between the two versions
 git-compare-comparing = Comparing…
+git-compare-branches-title = Compare Branches
+git-compare-against = against
+git-compare-forked = Since the fork at { $commit }
+git-compare-branches-unchanged = No changes since the fork
+git-compare-swap = Swap Sides
+git-compare-no-fork = No fork point between the two branches was found
 git-log-hint-select-file = Select File
 git-log-hint-open-diff = Open Diff
 git-log-hint-return = Back
@@ -405,6 +418,22 @@ git-commit-reformat-failed = { $count ->
     [one] Couldn’t reformat 1 file; committed it as is
    *[other] Couldn’t reformat { $count } files; committed them as is
 }
+git-commit-fixed = { $count ->
+    [one] Fixed 1 file before committing
+   *[other] Fixed { $count } files before committing
+}
+git-commit-fix-failed = { $count ->
+    [one] Couldn’t fix 1 file; committed it as is
+   *[other] Couldn’t fix { $count } files; committed them as is
+}
+git-commit-fixed-reformatted = { $count ->
+    [one] Fixed and reformatted 1 file before committing
+   *[other] Fixed and reformatted { $count } files before committing
+}
+git-commit-fix-reformat-failed = { $count ->
+    [one] Couldn’t fix or reformat 1 file; committed it as is
+   *[other] Couldn’t fix or reformat { $count } files; committed them as is
+}
 git-undo-commit-confirm = Undo the last commit?
 git-undo-commit-confirm-detail = The changes in “{ $subject }” stay staged, and its message returns to the commit box.
 git-undo-commit-confirm-button = Undo Commit
@@ -465,6 +494,7 @@ git-undo-commit-done = Undid commit { $oid }; its changes are staged
 git-undo-commit-done-in = Undid commit { $oid } in “{ $name }”
 git-undo-commit-failed = Couldn’t undo the commit: { $error }
 git-commit-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially committed
+git-discard-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially discarded
 git-rollback-nothing-unstaged = No unstaged changes to roll back
 git-stage-partial-not-utf8 = “{ $name }” isn’t UTF-8 text, so its changes can’t be partially staged
 git-stage-failed = Couldn’t update the staging area: { $error }
@@ -481,6 +511,8 @@ git-rollback-confirm-detail = Tracked files are restored to the last commit, and
 git-rollback-confirm-detail-remote = Tracked files are restored to the last commit, and untracked files are deleted and can’t be restored.
 git-rollback-confirm-detail-index = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are moved to the { common-trash }.
 git-rollback-confirm-detail-index-remote = Unstaged changes in tracked files are discarded and staged changes are kept; untracked files are deleted and can’t be restored.
+git-discard-checked-detail = Checked changes are discarded and unchecked changes are kept; untracked files are moved to the { common-trash }.
+git-discard-checked-detail-remote = Checked changes are discarded and unchecked changes are kept; untracked files are deleted and can’t be restored.
 git-rollback-confirm-button = Roll Back
 git-rollback-file-failed = Couldn’t roll back “{ $name }”: { $error }
 git-rollback-done = { $count ->
@@ -905,6 +937,12 @@ git-reword-commit = Commit
 git-reword-message = Message
 git-reword-button = Save
 git-reword-pushed-warning = This commit is already pushed; you’ll need to force push after saving
+git-squash-title = Squash Commits
+git-squash-count = { $count } commits
+git-squash-button = Squash
+git-squash-pushed-warning = Some of these commits are already pushed; you’ll need to force push after squashing
+git-squash-not-consecutive = Only consecutive commits on the current branch can be squashed
+git-op-squash = squashing commits
 git-op-reword = editing the commit message
 git-op-drop-commit = dropping commit { $commit }
 git-drop-commit-confirm = Drop “{ $subject }”?
@@ -919,6 +957,8 @@ git-merge-three-pane = Three-Way
 git-merge-panes-not-utf8 = Can’t show a three-way merge for “{ $name }”: the file isn’t UTF-8
 git-merge-close-three-pane = Exit Three-Way
 git-merge-side-result = Result
+git-merge-review-parent = Parent · { $commit }
+git-merge-review-result = Merge Result
 git-rebase-hint = ↑↓ select · { $alt }↑↓ move · P R E S F D set action
 git-merge-conflict-title = Conflict { $index } of { $count }
 git-merge-edit-conflict = Edit Manually

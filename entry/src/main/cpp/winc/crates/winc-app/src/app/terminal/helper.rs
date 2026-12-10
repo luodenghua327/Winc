@@ -322,6 +322,8 @@ impl App {
             t.want_active = Some(active);
             t.want_names = wanted.iter().map(|tab| tab.name.clone()).collect();
             t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
+            // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
+            t.want_outputs.clear();
             t.want_into.clear();
             t.want_editor.clear();
             t.want_groups = if t.groups.is_empty() {
@@ -548,6 +550,7 @@ impl App {
         });
         let scrollback = self.config.terminal_scrollback.unwrap_or(SCROLLBACK);
         let prompt = self.config.terminal_prompt != Some(false);
+        let outputs_dir = self.terminal_outputs_dir();
         let t = &mut self.terminal;
         // 先拿出来：建标签时要改各栏，最后放回去。
         let Some(owned) = t.client.take() else {
@@ -562,6 +565,7 @@ impl App {
             let intos = std::mem::take(&mut t.want_into);
             let editors = std::mem::take(&mut t.want_editor);
             let columns = std::mem::take(&mut t.want_groups);
+            let outputs = std::mem::take(&mut t.want_outputs);
             // 等着送的输入给建好以后要看的那个标签：新建的（排在最后），或者重开时原来看的那个。
             let target = t
                 .want_active
@@ -608,6 +612,13 @@ impl App {
                     .flatten()
                     .map_or(size, |(_, size)| size);
                 let launch = launch(shell, dir.clone(), cfg!(windows), integrated);
+                let output = outputs_dir.as_deref().map(|outputs_dir| {
+                    let saved = outputs.get(i).filter(|name| !name.is_empty());
+                    output::start_output(outputs_dir, saved.map(String::as_str))
+                });
+                let (output, replay, record) = output.map_or((None, Vec::new(), None), |o| {
+                    (Some(o.name), o.replay, Some(o.record))
+                });
                 client.send(&ToHelper::Spawn {
                     tab: id,
                     program: launch.program,
@@ -619,6 +630,8 @@ impl App {
                     size,
                     integration: integration.clone(),
                     banner: Vec::new(),
+                    replay,
+                    record,
                 });
                 if t.tab_count() == target
                     && let Some(bytes) = t.pending_input.take()
@@ -633,6 +646,7 @@ impl App {
                 tab.slack = slack;
                 tab.name = names.get(i).cloned().unwrap_or_default();
                 tab.shell = chosen;
+                tab.output = output;
                 tab.remote_target = host;
                 // shell 报告当前目录之前先记下启动目录：此时重启标签或保存现场仍回到这里，
                 // 远端的终端不会因目录为空而换成本机的 shell。
@@ -700,11 +714,13 @@ impl App {
                     size,
                     integration: None,
                     banner: start.banner,
+                    replay: Vec::new(),
+                    record: None,
                 });
                 let mut tab = TermTab::new(id, size);
                 tab.slack = slack;
-                tab.name.clone_from(&start.config.name);
-                tab.run = Some(start.config);
+                tab.name = start.label;
+                tab.run = Some(start.entry);
                 t.place_tab(group, tab, None);
                 t.focus_sent = false;
                 replaced.extend(start.replaces.map(|old| (id, old)));
@@ -918,6 +934,7 @@ impl App {
                     }
                 }
                 Event::Bell => self.terminal_alert(id, None),
+                Event::Status(status) => self.terminal_status(id, status),
                 Event::Notify { title, body } => {
                     let message = match (title.is_empty(), body.is_empty()) {
                         (false, false) => {

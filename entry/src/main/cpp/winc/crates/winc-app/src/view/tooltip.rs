@@ -76,7 +76,8 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
         .or_else(|| git_tip(app))
         .or_else(|| button_tip(app))
         .or_else(|| link_tip(app))
-        .or_else(|| log_tip(app));
+        .or_else(|| log_tip(app))
+        .or_else(|| tree_tip(app));
     let Some((button, label)) = tip else {
         return;
     };
@@ -85,9 +86,8 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     let place = match app.pointer.hover {
         Hover::RulerChange(_) | Hover::MarkdownInsert(..) => TipPlace::Beside,
         // 列表的一行：提示从开始悬停时鼠标的位置开始。
-        Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_)) => {
-            TipPlace::Pointer
-        }
+        Hover::Log(LogTarget::Row(_) | LogTarget::BranchRow(_) | LogTarget::File(_))
+        | Hover::TreeRow(_) => TipPlace::Pointer,
         _ => TipPlace::Below,
     };
     let button = match place {
@@ -97,6 +97,15 @@ pub(super) fn draw_tooltip(app: &mut App, frame: &mut Frame<'_>) {
     let tip = (button, label.as_str(), place);
     draw_tip(app, frame, tip, app.tooltip_opacity());
     *app.overlays.tooltip.last.borrow_mut() = Some((button, label, place));
+}
+
+/// 返回鼠标所在的文件树中文件的详情（设置 `tree.showDetails` 打开时）：对着这一行，文字是大小和
+/// 修改时间。
+fn tree_tip(app: &App) -> Option<(Rect, String)> {
+    let Hover::TreeRow(index) = app.pointer.hover else {
+        return None;
+    };
+    Some((app.hits.tree_hovered?, app.tree_details_of(index)?))
 }
 
 /// 返回鼠标所在按钮（查找条、文件树、侧栏、预览切换、格式工具栏等）的提示：对着的范围和文字；
@@ -298,6 +307,10 @@ fn log_tip(app: &App) -> Option<(Rect, String)> {
                 (Some(&(rect, _)), Some(tip)) => (rect, tip),
                 _ => return None,
             }
+        }
+        Hover::Log(target @ crate::app::git::log::LogTarget::CompareSwap) => {
+            let hit = app.hits.log.iter().find(|(_, t)| *t == target)?;
+            (hit.0, t!("git-compare-swap").to_owned())
         }
         // 日志详情里改动的文件一行右端的「全部折叠」「全部展开」。
         Hover::Log(target @ crate::app::git::log::LogTarget::FilesFoldAll) => {
@@ -521,11 +534,11 @@ fn resolve_code_language(
             return Some(found);
         }
         let by_ext = winc_syntax::detect(&format!("x.{name}"));
-        if by_ext.compiled.is_some() {
+        if by_ext.has_highlighting() {
             return Some(by_ext);
         }
     }
-    fallback.filter(|lang| lang.compiled.is_some())
+    fallback.filter(|lang| lang.has_highlighting())
 }
 
 /// 按词法标记使用等宽字体绘制一段代码，返回绘制结束时的横坐标。
@@ -870,7 +883,7 @@ fn layout_language_tip(
     let (rows, tokens, map) = (&mut layout.rows, &mut layout.tokens, &mut layout.map);
     let tops = &mut layout.tops;
     let (mut width, mut height) = (0.0_f32, 0.0_f32);
-    let mut code_state = winc_syntax::LineState::Normal;
+
     let mut chars = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let para = map.push_para((!line.is_rule()).then_some(line.text.as_str()), &line.links);
@@ -883,16 +896,27 @@ fn layout_language_tip(
             }
             HoverKind::Text => (Font::ui(size), false),
             HoverKind::Code { lang, first } => {
-                let language = resolve_code_language(lang.as_deref(), fallback);
-                if *first {
-                    code_state =
-                        language.map_or(winc_syntax::LineState::Normal, |l| l.start_state());
-                }
-                if let Some(language) = language
-                    && !(above && rows.is_empty() && emphasis)
+                if (*first || index == 0)
+                    && let Some(language) = resolve_code_language(lang.as_deref(), fallback)
                 {
-                    let out = &mut tokens[index];
-                    code_state = winc_syntax::highlight_text(language, &line.text, code_state, out);
+                    let block = lines[index..]
+                        .iter()
+                        .take(1)
+                        .chain(lines[index + 1..].iter().take_while(|line| {
+                            matches!(line.kind, HoverKind::Code { first: false, .. })
+                        }))
+                        .map(|line| line.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    for (row, spans) in tokens[index..]
+                        .iter_mut()
+                        .zip(winc_syntax::highlight_block(language, &block))
+                    {
+                        *row = spans;
+                    }
+                }
+                if above && rows.is_empty() && emphasis {
+                    tokens[index].clear();
                 }
                 (Font::mono(size), true)
             }

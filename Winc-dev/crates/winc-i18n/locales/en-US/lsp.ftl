@@ -5,6 +5,7 @@ lsp-idle-name = { $server } · Not started
 lsp-status-searching = Language server · Searching…
 lsp-status-missing = Language server · Not found
 lsp-unavailable-short = Language server · Unavailable
+lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · Starting…
 lsp-stopping = { $server } · Stopping…
 lsp-progress = { $server } · Working…
@@ -16,7 +17,6 @@ lsp-elsewhere-short = { $server } · Another window
 
 lsp-searching = Finding a language server…
 lsp-missing = Language server not found
-lsp-local-only = Language servers support only local files
 lsp-large-file = Language servers don’t support large files
 lsp-unavailable = Language servers can’t be used with this document
 lsp-ready = { $server } · { $errors ->
@@ -60,6 +60,8 @@ lsp-command-relative = The language server command must be an absolute path or a
 lsp-command-invalid = Invalid language server command: { $error }
 lsp-command-not-found = Language server command “{ $command }” not found
 lsp-start-failed = Could not start the language server: { $error }
+lsp-vue-typescript-missing = Vue script features need “typescript-language-server”; install it first
+lsp-vue-plugin-missing = Could not find “@vue/typescript-plugin”; reinstall “@vue/language-server”
 
 ## Command status on the settings page.
 

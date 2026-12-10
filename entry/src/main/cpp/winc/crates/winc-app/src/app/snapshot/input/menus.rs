@@ -1,7 +1,8 @@
 //! 右键菜单与关闭标签的测试：文件树和标签栏菜单的目标与菜单项、重命名同步已打开文档、
-//! 删除后标签的取舍、有未保存修改时的保存提示。
+//! 删除后标签的取舍、有未保存修改时的保存提示，以及「全部保存」。
 
 use super::*;
+use crate::keymap::Action;
 
 #[test]
 fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
@@ -86,6 +87,38 @@ fn closing_unsaved_tabs_asks_save_discard_or_cancel() {
     clean.request_quit();
     assert!(clean.closing.quit_requested && clean.closing.prompt.is_none());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 「全部保存」先保存有路径的文档，再为未命名的弹出「另存为」；在面板上取消时停下。
+#[test]
+fn save_all_saves_named_files_before_asking_where_to_save_untitled_ones() {
+    let dir = search_folder("save-all");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.new_file();
+    app.run(Command::Insert("draft".into()));
+    let draft = app.editor.active().unwrap().id;
+    let named = [root.join("a.txt"), root.join("src/main.rs")];
+    for path in &named {
+        app.open_path(path);
+        app.run(Command::Insert("// x\n".into()));
+    }
+
+    app.run_action(Action::SaveAll);
+    for path in &named {
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.starts_with("// x"), "{}", path.display());
+    }
+    assert!(app.closing.continuation.is_some());
+    app.on_picked(Pick::SaveAs(draft), None);
+    assert!(app.editor.document(draft).unwrap().is_dirty());
+
+    app.run_action(Action::SaveAll);
+    let path = root.join("draft.txt");
+    app.on_picked(Pick::SaveAs(draft), Some(path.clone()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "draft");
+    assert!(app.editor.documents.iter().all(|doc| !doc.is_dirty()));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -632,4 +665,37 @@ fn the_encoding_menu_offers_unicode_escapes_for_properties() {
         (Encoding::Utf8, false, false)
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 菜单栏的命令菜单（#996）：快捷键取当前键位；关掉的模块的命令不列出；选中一项与按下它的
+/// 快捷键一样执行命令。
+#[cfg(target_os = "macos")]
+#[test]
+fn the_menu_bar_lists_commands_with_their_keys() {
+    crate::keymap::install(crate::keymap::Preset::Idea, &Default::default());
+    let mut app = blank_app(false);
+    let titles =
+        |app: &App| -> Vec<String> { app.command_menus().into_iter().map(|m| m.title).collect() };
+    assert_eq!(titles(&app), ["文件", "编辑", "查找", "视图", "帮助"]);
+    let item = |app: &App, menu: usize, title: &str| {
+        let menus = app.command_menus();
+        let mut items = menus[menu].items.iter().flatten();
+        items
+            .find(|i| i.title == title)
+            .map(|i| (i.tag, i.key.clone()))
+    };
+    let save = Action::Save.title();
+    assert_eq!(
+        item(&app, 0, save).unwrap().1,
+        Some(("s".to_owned(), crate::macos::MOD_COMMAND))
+    );
+    // 「视图」中的终端和 Git 日志随模块的开关出现。
+    let (terminal, log) = (Action::ToggleTerminal.title(), Action::GitShowLog.title());
+    assert!(item(&app, 3, terminal).is_none() && item(&app, 3, log).is_none());
+    app.config.terminal_enabled = Some(true);
+    assert!(item(&app, 3, terminal).is_some());
+
+    let (tag, _) = item(&app, 3, Action::ShowCommands.title()).unwrap();
+    app.run_command_menu(tag);
+    assert!(app.overlays.picker.open);
 }

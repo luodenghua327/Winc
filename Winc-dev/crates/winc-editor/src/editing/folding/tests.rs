@@ -290,7 +290,13 @@ fn wrapping_maps_rows_with_folds_and_follows_edits() {
     for line in 0..d.text().line_count() {
         assert_eq!(
             d.line_breaks(line),
-            line_breaks(d.text(), line, 10, 4, MAX_LINE_CHARS)
+            line_breaks(
+                d.text(),
+                line,
+                (10, 4),
+                MAX_LINE_CHARS,
+                winc_core::text::Gaps::NONE
+            )
         );
         assert_eq!(d.line_breaks(line).rows(), d.rows_of(line));
     }
@@ -330,7 +336,14 @@ fn whole_document_wrapping_matches_each_line() {
         let mut d = doc(&text);
         d.ensure_wrap(Some(width), 4);
         for line in 0..d.text().line_count() {
-            let rows = line_breaks(d.text(), line, width, 4, MAX_LINE_CHARS).rows();
+            let rows = line_breaks(
+                d.text(),
+                line,
+                (width, 4),
+                MAX_LINE_CHARS,
+                winc_core::text::Gaps::NONE,
+            )
+            .rows();
             assert_eq!(d.rows_of(line), rows, "宽 {width}，第 {line} 行");
         }
     }

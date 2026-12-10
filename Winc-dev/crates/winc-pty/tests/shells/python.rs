@@ -205,6 +205,8 @@ fn disabling_shell_integration_keeps_the_terminal_environment() {
         },
         integration: None,
         banner: Vec::new(),
+        replay: Vec::new(),
+        record: None,
     });
     client.send(ToHelper::Input {
         tab: 1,

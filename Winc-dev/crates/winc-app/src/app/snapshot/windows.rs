@@ -44,7 +44,7 @@ fn closing_one_of_two_windows_drops_it_and_the_last_one_stays_hidden() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 开了「关闭窗口后退出」：macOS 上关闭最后一个窗口也退出应用，与其他系统相同；还有
+/// 开了「随最后一个窗口退出」：macOS 上关闭最后一个窗口也退出应用，与其他系统相同；还有
 /// 别的窗口时仍只关闭当前窗口。
 #[test]
 fn the_last_window_quits_when_set_to() {
@@ -170,7 +170,7 @@ fn opening_a_folder_that_another_window_has_open_switches_to_that_window() {
     // 第一个窗口开着的是 `src`（打开文件时以它所在的目录为项目）。
     winc.app(b).switch_folder(&dir.join("src"));
     let (requests, _) = winc.settle_for_test();
-    assert_eq!(requests, [Request::Focus(a)]);
+    assert_eq!(requests, [Request::Focus(a, None)]);
     assert!(winc.app(b).editor.root().is_none(), "不在这里再开一份");
 
     // 提示框里选了切过去（移除开在另一个窗口里的工作树时）：同样只切过去；那个窗口已经关了时
@@ -178,7 +178,7 @@ fn opening_a_folder_that_another_window_has_open_switches_to_that_window() {
     let src = winc_config::files::canonicalize(dir.join("src")).unwrap();
     assert!(winc.app(b).focus_window_with(&src));
     let (requests, _) = winc.settle_for_test();
-    assert_eq!(requests, [Request::Focus(a)]);
+    assert_eq!(requests, [Request::Focus(a, None)]);
     assert!(!winc.app(b).focus_window_with(&dir));
     let (requests, _) = winc.settle_for_test();
     assert!(requests.is_empty());
@@ -332,6 +332,33 @@ fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 在编辑器中保存配置文件后改动随即生效，并发给其他窗口；文件不是有效的 JSON 时设置不变。
+#[test]
+fn saving_the_settings_file_in_the_editor_applies_it() {
+    let (mut winc, a, b, dir) = two_windows("windows-config-saved");
+    let path = dir.join("config.json");
+    for key in [a, b] {
+        winc.app(key).store.config_path = Some(path.clone());
+    }
+    std::fs::write(&path, r#"{"editor": {"size": 16}}"#).unwrap();
+    winc.app(a).open_path(&path);
+    winc.app(a).run(Command::Insert("x".into()));
+    winc.app(a).save_active();
+    winc.settle_for_test();
+    assert_eq!(winc.app(b).config.editor_size, None);
+    let invalid = winc_i18n::t!("settings-config-reload-invalid");
+    assert_eq!(winc.app(a).notices.text(), Some(invalid));
+
+    winc.app(a).run(Command::Undo);
+    winc.app(a).save_active();
+    winc.settle_for_test();
+    for key in [a, b] {
+        assert_eq!(winc.app(key).config.editor_size, Some(16.0));
+        assert_eq!(winc.app(key).fonts.code, 16.0);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn settings_imported_in_one_window_reach_the_others() {
     let (mut winc, a, b, dir) = two_windows("windows-config-import");
@@ -378,6 +405,9 @@ fn a_window_opened_through_a_link_is_found_by_the_real_path() {
 fn files_go_to_the_innermost_window_that_contains_them() {
     let (mut winc, a, b, dir) = two_windows("windows-containing");
     winc.app(b).open_path(&dir);
+    // 加入工作区的附加目录同样算作该窗口的目录（#863）。
+    let extra = search_folder("windows-containing-extra");
+    winc.app(b).add_folder(&extra);
     winc.settle_for_test();
     let shared = std::rc::Rc::clone(&winc.app(a).link.shared);
     let src = winc_config::files::canonicalize(dir.join("src")).unwrap();
@@ -390,8 +420,45 @@ fn files_go_to_the_innermost_window_that_contains_them() {
         shared.window_containing(&src.with_file_name("a.txt")),
         Some(b)
     );
+    assert_eq!(shared.window_containing(&extra.join("a.txt")), Some(b));
     assert_eq!(shared.window_containing(Path::new("/elsewhere/x")), None);
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&extra);
+}
+
+/// 回归 #863：只给出文件启动时，文件在上次退出时开着的目录（连同其附加目录）里就打开那个目录，
+/// 有几个时取最里面的；给出目录或文件不在其中时照常打开。
+#[test]
+fn a_file_at_launch_opens_the_project_that_was_open_around_it() {
+    let (outer, extra) = (
+        search_folder("launch-home"),
+        search_folder("launch-home-extra"),
+    );
+    let inner = outer.join("src");
+    let mut state = State::default();
+    state.last = Some(outer.clone());
+    state.others = vec![inner.clone()];
+    state.set_session(Session {
+        folder: outer.clone(),
+        folders: vec![extra.clone()],
+        ..Session::default()
+    });
+    let home = |path: PathBuf| {
+        let targets = vec![crate::cli::Target::path(path)];
+        crate::launch_home(
+            &state,
+            &crate::cli::Args {
+                targets,
+                ..Default::default()
+            },
+        )
+    };
+    assert_eq!(home(inner.join("main.rs")), Some(inner.clone()));
+    assert_eq!(home(extra.join("a.txt")), Some(outer.clone()));
+    assert_eq!(home(PathBuf::from("/elsewhere/x.txt")), None);
+    assert_eq!(home(inner), None);
+    let _ = std::fs::remove_dir_all(&outer);
+    let _ = std::fs::remove_dir_all(&extra);
 }
 
 #[test]
@@ -433,11 +500,86 @@ fn other_windows_are_remembered_at_quit_and_reopened_at_launch() {
     let (requests, _) = winc.settle_for_test();
     assert_eq!(
         requests,
-        [Request::RestoreWindow(others[0].clone()), Request::Focus(a)]
+        [
+            Request::RestoreWindow(others[0].clone()),
+            Request::Focus(a, None)
+        ]
     );
     let _ = std::fs::remove_dir_all(&first);
     let _ = std::fs::remove_dir_all(&second);
     let _ = std::fs::remove_file(&state_path);
+}
+
+#[test]
+fn standalone_tabs_reopen_in_order_and_keep_the_requested_file_active() {
+    let dir = search_folder("windows-restore-standalone");
+    let state_path = dir.join("state.json");
+    let a = dir.join("a.txt");
+    let b = dir.join("src/main.rs");
+    let new = dir.join("new.txt");
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&new, "new").unwrap();
+    let mut app = blank_app(false);
+    app.open_path(&a);
+    app.open_path(&b);
+    assert!(app.editor.root().is_none());
+    app.activate_tab(0);
+    let template = crate::winc::Template {
+        config_path: None,
+        state_path: Some(state_path.clone()),
+        backup_root: None,
+        themes: Arc::new(Themes::built_in()),
+    };
+    let mut winc = Winc::new(None, Some(template));
+    let window = winc.add_detached(app);
+    winc.set_active(window);
+    winc.remember_windows_for_test();
+    let state = State::load_from(&state_path);
+    assert!(state.last.is_none() && state.sessions.is_empty());
+
+    let launch = |args: &crate::cli::Args, config: &Config| {
+        let mut editor = Editor::default();
+        let opened = crate::open_targets(&mut editor, args);
+        assert!(opened.problems.is_empty());
+        let session = crate::standalone_at_launch(&state, config, args, &editor, &opened);
+        crate::app::restore_at_launch(&mut editor, session, None);
+        editor
+    };
+    let config = Config::default();
+    let args = crate::cli::Args::default();
+    let editor = launch(&args, &config);
+    assert_eq!(editor.active().unwrap().name(), "a.txt");
+
+    let mut args = crate::cli::Args {
+        targets: vec![crate::cli::Target::path(new)],
+        ..Default::default()
+    };
+    let editor = launch(&args, &config);
+    let names: Vec<_> = editor.documents.iter().map(|doc| doc.name()).collect();
+    assert_eq!(names, ["a.txt", "main.rs", "new.txt"]);
+    assert_eq!(editor.active().unwrap().name(), "new.txt");
+    assert!(editor.root().is_none());
+
+    args.targets[0] = crate::cli::Target::path(a);
+    let editor = launch(&args, &config);
+    // 打开的文件已在恢复的标签中：留在原来的位置，成为当前标签。
+    let names: Vec<_> = editor.documents.iter().map(|doc| doc.name()).collect();
+    assert_eq!(names, ["a.txt", "main.rs"]);
+    assert_eq!(editor.active().unwrap().name(), "a.txt");
+
+    args.wait = true;
+    assert_eq!(launch(&args, &config).documents.len(), 1);
+    args.wait = false;
+    let disabled = Config {
+        restore_folder: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(launch(&args, &disabled).documents.len(), 1);
+
+    args.targets[0] = crate::cli::Target::path(dir.clone());
+    let editor = launch(&args, &config);
+    assert!(editor.root().is_some() && editor.documents.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -645,7 +787,7 @@ fn tree_items_dragged_onto_another_window_land_where_it_marks() {
 
     winc.app(a).on_mouse_up(MouseButton::Left);
     let (requests, _) = winc.settle_for_test();
-    assert_eq!(requests, [Request::Focus(b)]);
+    assert_eq!(requests, [Request::Focus(b, None)]);
     assert_eq!(winc.app(b).file_hover(), None);
     assert!(dir.join("a.txt").is_file());
     assert!(!file.exists());

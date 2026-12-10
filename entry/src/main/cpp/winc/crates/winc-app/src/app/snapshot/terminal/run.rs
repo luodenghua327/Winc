@@ -242,17 +242,18 @@ fn editing_creates_the_file_on_request() {
     app.config.terminal_enabled = Some(true);
     app.reload_run_configs();
     assert!(!dir.join(".winc").exists(), "不主动往项目里写文件");
+    let current = &app.run.current().unwrap();
     assert!(
-        app.run.detected,
+        current.detected,
         "样例目录有 Cargo.toml，直接列出识别到的命令"
     );
-    assert_eq!(app.run.current().unwrap().command, "cargo check");
+    assert_eq!(current.config.command, "cargo check");
 
     app.edit_run_configs();
     assert!(dir.join(".winc/run.json").is_file());
     assert!(!app.run.list.is_empty());
     let root = app.editor.root().unwrap().to_path_buf();
-    let config = app.run.current().unwrap();
+    let config = &app.run.current().unwrap().config;
     let key = winc_config::run_configs_path(&root).join(&config.name);
     assert!(app.state.command_approved(&key, &config.approval()));
     clean(&dir);
@@ -264,9 +265,10 @@ fn approval_covers_only_the_same_content() {
     let (mut app, dir, _log) = app_with_configs("run-approve");
     let root = app.editor.root().unwrap().to_path_buf();
     let key = winc_config::run_configs_path(&root).join("api");
-    let config = app.run.current().unwrap().clone();
+    let entry = app.run.current().unwrap().clone();
+    let config = entry.config.clone();
     assert!(!app.state.command_approved(&key, &config.approval()));
-    app.approved_run(config.clone());
+    app.approved_run(entry);
     assert!(app.state.command_approved(&key, &config.approval()));
     assert_eq!(app.terminal.tabs.len(), 1);
     let changed = winc_config::RunConfig {
@@ -309,7 +311,7 @@ fn saving_the_file_here_approves_its_commands() {
     app.open_path(&path);
     let id = app.editor.active().unwrap().id;
     app.run_file_saved(id);
-    let approval = app.run.current().unwrap().approval();
+    let approval = app.run.current().unwrap().config.approval();
     assert!(app.state.command_approved(&key, &approval));
 
     // 外部改动：内容不同，下次运行仍要确认。
@@ -319,21 +321,22 @@ fn saving_the_file_here_approves_its_commands() {
     )
     .unwrap();
     app.reload_run_configs();
-    let approval = app.run.current().unwrap().approval();
+    let approval = app.run.current().unwrap().config.approval();
     assert!(!app.state.command_approved(&key, &approval));
 
     // 别的文件保存时不算。
     app.open_path(&root.join("short.rs"));
     let id = app.editor.active().unwrap().id;
     app.run_file_saved(id);
-    let approval = app.run.current().unwrap().approval();
+    let approval = app.run.current().unwrap().config.approval();
     assert!(!app.state.command_approved(&key, &approval));
     clean(&dir);
 }
 
-/// VS Code 方案中 ⌃F5 在编辑区运行，⇧F5 停止；焦点在终端时按键交给其中的程序。
+/// VS Code 方案中 ⌃F5 运行，⇧F5 停止，焦点在终端里时同样如此；IDEA 方案在 macOS 上用 ⌃R 运行，
+/// 焦点在终端里时交给 shell（历史搜索）。
 #[test]
-fn ctrl_f5_runs_except_inside_the_terminal() {
+fn run_keys_on_function_keys_work_inside_the_terminal() {
     crate::app::snapshot::use_vscode_keys();
     use crate::keymap::KeyCode::F;
     let (mut app, dir, _log) = app_with_configs("run-keys");
@@ -347,10 +350,18 @@ fn ctrl_f5_runs_except_inside_the_terminal() {
 
     app.terminal_message(FromHelper::Exited { tab: id, code: 129 });
     app.focus = Focus::Terminal;
-    assert!(!press(&mut app, &["ctrl"], F(5)), "终端里的程序收到这个键");
+    assert!(press(&mut app, &["ctrl"], F(5)));
     app.relayout();
-    assert_eq!(app.terminal.tabs[0].id, id);
+    assert!(app.run_config_running(), "在终端里重新运行");
     clean(&dir);
+
+    let idea = crate::keymap::Preset::Idea.bindings(crate::keymap::Os::Mac);
+    let ctrl_r = crate::keymap::Stroke {
+        key: crate::keymap::KeyCode::Char('r'),
+        mods: crate::keymap::Mods::CTRL,
+    };
+    let found = crate::keymap::lookup(&idea, ctrl_r, None, crate::keymap::Context::Terminal);
+    assert_eq!(found, crate::keymap::Lookup::None);
 }
 
 /// 没有配置文件时可以直接运行识别到的命令；有文件后以文件为准，文件为空时不再列出。
@@ -362,8 +373,8 @@ fn detected_commands_run_without_a_file() {
     app.reload_run_configs();
     app.relayout();
     let log = app.attach_recording_helper(&dir);
-    assert!(app.run.detected);
-    let name = app.run.current().unwrap().name.clone();
+    assert!(app.run.current().unwrap().detected);
+    let name = app.run.current().unwrap().config.name.clone();
     run_current(&mut app);
     assert_eq!(app.terminal.tabs[0].label(), name);
     assert!(!dir.join(".winc").exists());
@@ -375,7 +386,7 @@ fn detected_commands_run_without_a_file() {
     std::fs::create_dir_all(dir.join(".winc")).unwrap();
     std::fs::write(dir.join(".winc/run.json"), FILE).unwrap();
     app.reload_run_configs();
-    assert!(!app.run.detected);
+    assert!(!app.run.current().unwrap().detected);
     assert_eq!(app.run.list.len(), 2);
     std::fs::write(dir.join(".winc/run.json"), "{}").unwrap();
     app.reload_run_configs();
@@ -613,4 +624,40 @@ fn the_current_file_runs_in_the_terminal() {
     assert!(python && line.ends_with("tools/hello.py"), "{line}");
     assert_eq!(cwd, root.join("tools").to_str().unwrap().as_bytes());
     clean(&dir);
+}
+
+/// 附加的目录有自己的配置：依次列出、加上目录名区分，在所属的目录中运行；同名的配置互不替换，
+/// 选中的配置连同所属的目录记入现场。
+#[test]
+fn each_folder_lists_and_runs_its_own_configs() {
+    let (mut app, dir, log) = app_with_configs("run-folders");
+    let other = sample_folder("run-folders-other");
+    std::fs::create_dir_all(other.join(".winc")).unwrap();
+    let file = r#"{"configurations": [{"name": "api", "command": "make", "cwd": "src"}]}"#;
+    std::fs::write(other.join(".winc/run.json"), file).unwrap();
+    app.add_folder(&other);
+    assert_eq!(app.run.list.len(), 3);
+    let title = app.menu_label(MenuCommand::RunSelect(2)).title;
+    assert!(title.starts_with("run-folders-other") && title.ends_with("api"));
+
+    run_current(&mut app);
+    app.select_run_config(2);
+    run_current(&mut app);
+    assert_eq!(
+        app.terminal.tabs.len(),
+        2,
+        "同名的配置不替换另一个目录的标签"
+    );
+    assert_eq!(app.terminal.tabs[1].label(), title);
+    let cwds: Vec<Vec<u8>> = (app.sent_to_helper(&log).into_iter())
+        .filter_map(|m| match m {
+            ToHelper::Spawn { cwd, .. } => Some(cwd),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cwds[1], other.join("src").to_str().unwrap().as_bytes());
+    assert_eq!(app.session_run(), (Some("api".into()), Some(other.clone())));
+
+    clean(&dir);
+    clean(&other);
 }

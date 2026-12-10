@@ -14,6 +14,7 @@ use crate::system;
 
 mod pick;
 mod reveal;
+mod save;
 pub use pick::Pick;
 
 /// 「停止输入后」自动保存时，最后一次修改之后等待的时间。
@@ -89,6 +90,8 @@ pub struct TabBar {
     pub revealed: Option<DocumentId>,
     /// 按住的标签的拖动状态。
     pub drag: Option<TabDrag>,
+    /// 拖到文件树上的未命名文档此刻松开时另存进的目录（见 `App::tab_save_dir_at`）。
+    pub save_into: Option<std::path::PathBuf>,
     /// 正在滑动的标签。
     pub slides: Vec<TabSlide>,
     /// 刚关掉、正在原地淡出的标签（右边的标签同时滑过来补上它的位置）。
@@ -335,7 +338,8 @@ impl App {
         self.relayout();
         self.auto_reveal_active();
         self.announce_readonly();
-        self.ensure_caret_visible();
+        // 打开文件保留原视口；指定位置的跳转在读取后单独执行。
+        self.clamp_scroll();
         self.reset_blink();
         self.request_redraw();
     }
@@ -758,41 +762,6 @@ impl App {
         }
     }
 
-    /// 保存当前文档（`⌘S`）。
-    ///
-    /// 未命名的文档和仍在读取的标准输入标签弹出「另存为」面板；开启了「保存时格式化」时先格式化
-    /// 再保存。
-    pub(in crate::app) fn save_active(&mut self) {
-        let Some(doc) = self.editor.active() else {
-            return;
-        };
-        let id = doc.id;
-
-        if self.reading_stdin(id) {
-            self.pick(Pick::SaveAs(id));
-        } else if doc.title.is_some() {
-            // 格式化工具的输出标签只用于查看，不可保存。
-            if let Some(reason) = doc.unwritable_reason() {
-                self.flash(reason);
-            }
-        } else if doc.path.is_none() {
-            self.pick(Pick::SaveAs(id));
-        } else if !self.confirm_overwrite(id) {
-            self.save_by_id(id);
-        }
-    }
-
-    /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
-    ///
-    /// 不检查磁盘冲突，调用方已确认可以覆盖。
-    pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        if self.prepares_on_save(id) {
-            self.format_then_save(id);
-        } else {
-            self.write_document_with(id, None, false, true);
-        }
-    }
-
     /// 设置什么时候自动保存。
     pub(in crate::app) fn set_auto_save(&mut self, choice: AutoSave) {
         self.config.auto_save = Some(choice);
@@ -933,6 +902,19 @@ impl App {
         quiet: bool,
         background: bool,
     ) -> bool {
+        self.write_document_as(id, to, quiet, background, false)
+    }
+
+    /// 同 [`Self::write_document_with`]；`as_is` 为真时不做保存前的整理（见
+    /// `Document::tidy_for_save`），原样写出。
+    fn write_document_as(
+        &mut self,
+        id: DocumentId,
+        to: Option<PathBuf>,
+        quiet: bool,
+        background: bool,
+        as_is: bool,
+    ) -> bool {
         // 就地重命名尚未结束：文本中是临时修改，结束时撤回或由服务器的编辑替换。
         if self.editor.document(id).is_some_and(|d| d.in_provisional()) {
             if !quiet {
@@ -943,7 +925,8 @@ impl App {
         // 后台还在存上一次：需要在后台再存的，等这次存完再存一次；需要马上存的，先等这次保存完成，
         // 两次写入不会先后颠倒。
         if self.saving(id) {
-            if background && to.is_none() {
+            // 排队再存的一次按普通保存整理：原样写出的不排队，等这次存完马上写。
+            if background && to.is_none() && !as_is {
                 self.disk.saves.again.insert(id, quiet);
                 return true;
             }
@@ -989,10 +972,23 @@ impl App {
             );
             return false;
         }
+        // 项目配置（`.winc/config.json`）写了的以它为准，其次是用户设置；原样写出时不整理。
+        let defaults = (!as_is).then(|| {
+            let project = self.project_format();
+            let pick = |get: fn(&winc_config::Config) -> Option<bool>| {
+                project.as_ref().and_then(get).or(get(&self.config)) == Some(true)
+            };
+            winc_editor::editorconfig::SaveDefaults {
+                trim_trailing_whitespace: pick(|c| c.files_trim_trailing_whitespace),
+                insert_final_newline: pick(|c| c.files_insert_final_newline),
+            }
+        });
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save(to.as_deref(), quiet);
+        if let Some(defaults) = defaults {
+            doc.tidy_for_save(to.as_deref(), quiet, defaults);
+        }
         // 远端主机上的文档总是由后台线程写出：界面线程不发出远端的请求。必须等写完的保存在此
         // 等待后台完成。
         let remote = doc.path.as_deref().is_some_and(winc_backend::is_remote);
@@ -1049,6 +1045,7 @@ impl App {
                 self.lsp_saved(id);
                 self.run_file_saved(id);
                 self.exclude_file_saved(id);
+                self.config_file_saved(id);
                 if saved_as {
                     if let Some((other, _)) = other {
                         self.close_documents(&[other]);
@@ -1063,7 +1060,7 @@ impl App {
                         .editor
                         .workspace
                         .as_ref()
-                        .is_some_and(|ws| ws.sort_order() == winc_config::TreeSortOrder::Modified)
+                        .is_some_and(|ws| ws.listing().metadata())
                 {
                     self.rescan_tree_paths(std::slice::from_ref(&path));
                 }

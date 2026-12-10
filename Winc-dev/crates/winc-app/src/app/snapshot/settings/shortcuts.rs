@@ -316,3 +316,39 @@ fn finishing_a_key_edit_returns_to_the_search_box() {
     assert_eq!(app.focus, Focus::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
 }
+
+/// 鼠标中键可以录成快捷键（#1049）；在编辑区的文字上按下时命令作用于按下处，不再框选列。
+#[test]
+fn a_mouse_button_is_recorded_and_runs_where_it_is_pressed() {
+    let mut app = keys_page();
+    show_row(&mut app, Action::ToggleBookmark);
+    click_part(&mut app, SettingsPart::KeyRow(Action::ToggleBookmark));
+    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    let middle = key(KeyCode::MouseMiddle, Mods::ALT);
+    let recorded = app.settings.key_edit.as_ref().unwrap().recorded;
+    assert_eq!(recorded, Some((middle, None)));
+    app.key_edit_stroke(key(KeyCode::Enter, Mods::NONE));
+    assert!(
+        app.current_keys(Action::ToggleBookmark)
+            .contains(&(middle, None))
+    );
+    app.close_settings();
+
+    let dir = sample_folder("mouse-shortcut");
+    app.open_path(&dir.join("src/main.rs"));
+    paint(&mut app);
+    let (text, line) = (app.layout.text, app.fonts.line_height);
+    app.on_mouse_move(text.x + 40.0, text.y + line * 1.5);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::ALT;
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.bookmark_lines(), [1]);
+    assert!(doc.selection.is_empty() && doc.text().line_of(doc.selection.head) == 1);
+    crate::keymap::install(Preset::Idea, &Custom::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}

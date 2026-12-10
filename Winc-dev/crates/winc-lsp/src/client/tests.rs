@@ -2,9 +2,13 @@
 
 use std::io::{BufReader, PipeWriter, pipe};
 use std::path::Path;
+#[cfg(unix)]
+use std::process::Command;
 use std::sync::mpsc::Receiver;
 
 use crate::json::Value;
+#[cfg(unix)]
+use crate::transport::{Launch, Setup};
 use crate::{PositionEncoding, Range, transport};
 
 use super::*;
@@ -48,14 +52,14 @@ impl Fake {
         let send = client.send.clone();
         let shared = Arc::clone(&client.shared);
         std::thread::spawn(move || {
-            let result = reader::run(client_in, &send, &shared, &root, FOLDER);
+            let result = reader::run(client_in, &send, &shared, Some(&root), FOLDER);
             let _ = send.send(Input::Closed(result));
         });
         let shared = Arc::clone(&client.shared);
         std::thread::spawn(move || {
             let result = writer::run(
                 client_out,
-                &writer::initialize("file:///work", FOLDER),
+                &writer::initialize("file:///work", FOLDER, None, true),
                 &input,
                 &shared,
             );
@@ -177,7 +181,7 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
         frames.as_slice(),
         &client.send,
         &client.shared,
-        Path::new("/work"),
+        Some(Path::new("/work")),
         FOLDER,
     )
     .unwrap();
@@ -187,10 +191,13 @@ fn reader_validates_the_whole_frame_and_keeps_first_rpc_fields() {
     );
 }
 
-/// 初始化请求声明补全说明的两种格式、可延迟获取的字段，以及文档高亮。
+/// 初始化请求声明补全说明的两种格式、可延迟获取的字段和文档高亮，并原样带上初始化选项。
 #[test]
 fn initialize_declares_completion_documentation_and_highlights() {
-    let message = writer::initialize("file:///work", FOLDER);
+    let options = r#"{"plugins":[{"name":"p","location":"/l"}]}"#;
+    let message = writer::initialize("file:///work", FOLDER, Some(options), true);
+    let init = params(&message).field("initializationOptions");
+    assert_eq!(init.map(|value| value.0), Some(options));
     let text = params(&message)
         .field("capabilities")
         .and_then(|caps| caps.field("textDocument"))
@@ -220,6 +227,69 @@ fn initialize_declares_completion_documentation_and_highlights() {
     assert!(text.field("documentHighlight").is_some());
 }
 
+/// Vue 服务器的 `tsserver/request` 解为事件（含早期的嵌套写法），转交的命令按
+/// `typescript.tsserverRequest` 发出，应答取出 `body`，回复按原序号写回。
+#[test]
+fn tsserver_requests_are_forwarded_and_answered() {
+    let (mut client, mut server, wakes) = Fake::start();
+    server.initialize(r#"{"executeCommandProvider":{"commands":[]}}"#);
+    assert!(matches!(&events(&client, &wakes)[..], [Event::Ready(_)]));
+    let args = r#"{"file":"/work/App.vue"}"#;
+    let mut received = None;
+    for params in [
+        format!(r#"[[3,"_vue:projectInfo",{args}]]"#),
+        format!(r#"[3,"_vue:projectInfo",{args}]"#),
+    ] {
+        server.send(&format!(
+            r#"{{"jsonrpc":"2.0","method":"tsserver/request","params":{params}}}"#
+        ));
+        let [Event::TsserverRequest(request)] = &events(&client, &wakes)[..] else {
+            panic!("expected a tsserver request: {params}");
+        };
+        assert_eq!(
+            (request.command.as_str(), request.args.as_str()),
+            ("_vue:projectInfo", args)
+        );
+        received = Some(request.clone());
+    }
+    let request = received.unwrap();
+
+    let call = Request::Interactive(crate::InteractiveRequest::Tsserver(request.clone()));
+    let id = client.request(URI.into(), 0, call, WAIT).unwrap();
+    let sent = server.receive("workspace/executeCommand");
+    let sent = params(&sent);
+    assert_eq!(
+        sent.field("command").and_then(Value::text).as_deref(),
+        Some("typescript.tsserverRequest")
+    );
+    assert_eq!(
+        sent.field("arguments").unwrap().0,
+        format!(r#"["_vue:projectInfo",{args},{{"isAsync":true,"lowPriority":true}}]"#)
+    );
+    server.send(&format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"result":{{"seq":0,"body":{{"name":"a"}}}}}}"#
+    ));
+    let [Event::Response { result, .. }] = &events(&client, &wakes)[..] else {
+        panic!("expected the tsserver response");
+    };
+    let Ok(Response::Interactive(crate::InteractiveResponse::Tsserver(body))) = result else {
+        panic!("unexpected response: {result:?}");
+    };
+    assert_eq!(body.as_deref(), Some(r#"{"name":"a"}"#));
+
+    client.tsserver_response(&request, body.as_deref());
+    client.tsserver_response(&request, None);
+    let nested = crate::TsserverRequest {
+        nested: true,
+        ..request.clone()
+    };
+    client.tsserver_response(&nested, None);
+    for expected in [r#"[3,{"name":"a"}]"#, "[3,null]", "[[3,null]]"] {
+        let reply = server.receive("tsserver/response");
+        assert_eq!(params(&reply).0, expected);
+    }
+}
+
 /// 正文不是有效的 UTF-8 JSON 时，读取线程跳过该条消息，之后的消息仍然送达。
 #[test]
 fn reader_skips_an_invalid_message_and_keeps_reading() {
@@ -236,7 +306,7 @@ fn reader_skips_an_invalid_message_and_keeps_reading() {
         frames.as_slice(),
         &client.send,
         &client.shared,
-        Path::new("/work"),
+        Some(Path::new("/work")),
         FOLDER,
     )
     .unwrap();
@@ -482,6 +552,42 @@ fn pipe_rpc_lifecycle_requests_timeout_and_cancel() {
     ));
 }
 
+/// 验证服务器的设置查询按各节应答，设置变化时通知服务器；初始化之前给出的设置在初始化之后通知。
+#[test]
+fn settings_answer_queries_and_announce_changes() {
+    let (client, mut server, _wakes) = Fake::start();
+    let settings = r#"{"rust-analyzer":{"check":{"command":"clippy"}}}"#;
+    client.configure(Some(settings.to_owned()));
+    server.initialize("{}");
+    let changed = server.receive("workspace/didChangeConfiguration");
+    assert_eq!(params(&changed).field("settings").unwrap().0, settings);
+    let query = |server: &mut Fake, items: &str| {
+        server.send(&format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"workspace/configuration","params":{{"items":{items}}}}}"#
+        ));
+        let reply = server.response("3");
+        Value::parse(&reply)
+            .unwrap()
+            .field("result")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    let items = r#"[{"section":"rust-analyzer.check"},{"section":"python"},{}]"#;
+    assert_eq!(
+        query(&mut server, items),
+        format!(r#"[{{"command":"clippy"}},null,{settings}]"#)
+    );
+
+    client.configure(None);
+    let changed = server.receive("workspace/didChangeConfiguration");
+    assert!(params(&changed).field("settings").unwrap().is_null());
+    assert_eq!(
+        query(&mut server, r#"[{"section":"rust-analyzer"}]"#),
+        "[null]"
+    );
+}
+
 /// 验证同一 URI 只保留最新诊断，取走事件后可再次唤醒。
 #[test]
 fn diagnostics_coalesce_per_uri_and_rearm_the_wake() {
@@ -691,7 +797,7 @@ fn a_stalled_process_is_killed_even_when_stdin_is_blocked() {
     let root = std::env::current_dir().unwrap();
     let (wake, wakes) = mpsc::channel();
     let client = Client::start(
-        root,
+        Setup::local(root, None).unwrap(),
         || {
             let mut command = Command::new("/bin/sh");
             command.args([
@@ -707,7 +813,7 @@ fn a_stalled_process_is_killed_even_when_stdin_is_blocked() {
             /bin/sleep 30
         "#,
             ]);
-            Ok(command)
+            Ok(Launch::Command(command))
         },
         move || {
             let _ = wake.send(());
@@ -747,7 +853,7 @@ fn idle_server_does_not_wake_watcher_periodically() {
     let root = std::env::current_dir().unwrap();
     let (wake, wakes) = mpsc::channel();
     let mut client = Client::start(
-        root,
+        Setup::local(root, None).unwrap(),
         || {
             let mut command = Command::new("/bin/sh");
             command.args([
@@ -774,7 +880,7 @@ fn idle_server_does_not_wake_watcher_periodically() {
             done
         "#,
             ]);
-            Ok(command)
+            Ok(Launch::Command(command))
         },
         move || {
             let _ = wake.send(());
@@ -832,7 +938,7 @@ fn crashing_server_reports_exit_status_and_stderr() {
     let root = std::env::current_dir().unwrap();
     let (wake, wakes) = mpsc::channel();
     let client = Client::start(
-        root,
+        Setup::local(root, None).unwrap(),
         || {
             let mut command = Command::new("/bin/sh");
             command.args([
@@ -850,7 +956,7 @@ fn crashing_server_reports_exit_status_and_stderr() {
             exit 7
         "#,
             ]);
-            Ok(command)
+            Ok(Launch::Command(command))
         },
         move || {
             let _ = wake.send(());

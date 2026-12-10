@@ -1,5 +1,6 @@
 //! [`State`] 的测试：多进程读改写、容错读入、徽章颜色、现场与工具选择的记录。
 
+use super::terminal::read_terminal_groups;
 use super::*;
 
 #[test]
@@ -105,6 +106,7 @@ fn sample() -> State {
                     tabs: vec![PathBuf::from("/a/项目"), PathBuf::from("/a/项目/src")],
                     names: vec![String::new(), "服务".into()],
                     shells: vec![String::new(), "/bin/bash".into()],
+                    outputs: vec!["19a2f-3c-0".into(), String::new()],
                     active: 1,
                     open: true,
                     height: 320.0,
@@ -129,6 +131,7 @@ fn sample() -> State {
                     ],
                 }),
                 run: Some("后端".into()),
+                run_folder: Some(PathBuf::from("/tmp/extra")),
                 python: Some(PathBuf::from("/项目/.venv/bin/python")),
                 folders: vec![PathBuf::from("/tmp/extra"), PathBuf::from("/tmp/另一个")],
                 name: Some("后端组".into()),
@@ -169,6 +172,31 @@ fn sample() -> State {
                     expanded: true,
                 }),
                 repositories: SessionRepositories::default(),
+                aux: Some(AuxSession {
+                    tabs: vec![(AuxKind::Search, false), (AuxKind::Bookmarks, true)],
+                    search: Some(AuxSearch {
+                        query: "fn main".to_owned(),
+                        mask: "*.rs".to_owned(),
+                        mask_on: true,
+                        in_dir: true,
+                        dir: Some(PathBuf::from("/a/项目/src")),
+                        regex: true,
+                        ..AuxSearch::default()
+                    }),
+                    bookmarks: Some(PathBuf::from("/a/项目/main.rs")),
+                    bottom: AuxPanel {
+                        open: true,
+                        maximized: true,
+                        shown: Some(AuxKind::Search),
+                    },
+                    right: AuxPanel {
+                        open: false,
+                        maximized: false,
+                        shown: Some(AuxKind::Outline),
+                    },
+                    height: 240.0,
+                    width: 380.0,
+                }),
             },
             Session {
                 folder: PathBuf::from("/b"),
@@ -179,6 +207,7 @@ fn sample() -> State {
                 folds: Vec::new(),
                 terminal: None,
                 run: None,
+                run_folder: None,
                 python: None,
                 folders: Vec::new(),
                 name: None,
@@ -194,9 +223,15 @@ fn sample() -> State {
                     added: vec![PathBuf::from("/a/项目/vendor/lib")],
                     removed: vec![PathBuf::from("/a/项目/old")],
                 },
+                aux: None,
             },
         ],
         last: Some(PathBuf::from("/a/项目")),
+        standalone: Some(Session {
+            tabs: vec![Tab::File(PathBuf::from("/c/笔记.md"))],
+            active: Some(0),
+            ..Session::default()
+        }),
         others: vec![PathBuf::from("/b")],
         commit_tree: true,
         commit_sort: "status".into(),
@@ -210,6 +245,7 @@ fn sample() -> State {
         commit_messages: vec!["修复登录\n\n说明".into(), "first".into()],
         commit_check_todo: true,
         commit_reformat: true,
+        commit_fix: true,
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
@@ -362,6 +398,18 @@ fn mixed_terminal_order_and_terminal_only_panes_round_trip() {
     assert_eq!(State::parse(&state.to_json()), state);
 }
 
+/// 终端输出的保存文件名只认字母、数字和 `-`，各现场中保存的文件名都列出来。
+#[test]
+fn terminal_outputs_are_plain_names() {
+    let state = State::parse(
+        r#"{"session":{"folder":"/p","files":[],"terminal":{
+            "tabs":["/p","/p","/p"],"outputs":["../x","","19a2f-3c-0"]
+        }}}"#,
+    );
+    let outputs: Vec<_> = state.terminal_outputs().collect();
+    assert_eq!(outputs, ["19a2f-3c-0"]);
+}
+
 #[test]
 fn editor_placement_is_optional_and_bad_placement_keeps_the_shells() {
     let parse = |placement: &str| {
@@ -467,7 +515,9 @@ fn preview_modes_are_read_per_kind() {
     assert_eq!(
         modes(r#"{"previewMode": "split"}"#),
         [
+            pair("latex", "split"),
             pair("markdown", "split"),
+            pair("mermaid", "split"),
             pair("svg", "split"),
             pair("table", "split")
         ]
@@ -753,6 +803,7 @@ fn sessions_are_kept_per_folder() {
         folds: Vec::new(),
         terminal: None,
         run: None,
+        run_folder: None,
         python: None,
         folders: Vec::new(),
         name: None,
@@ -765,6 +816,7 @@ fn sessions_are_kept_per_folder() {
         window: None,
         panes: None,
         repositories: SessionRepositories::default(),
+        aux: None,
     });
     assert_eq!(state.sessions.len(), 2);
     assert_eq!(state.sessions[0].folder, PathBuf::from("/b"));

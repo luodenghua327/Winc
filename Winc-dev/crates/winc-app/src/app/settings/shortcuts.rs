@@ -325,7 +325,7 @@ impl App {
         let typing = !matches!(
             first.key,
             KeyCode::F(_) | KeyCode::Escape | KeyCode::Insert | KeyCode::Tap
-        );
+        ) && !first.key.is_mouse();
         let scopes = action_scopes(&keymap::current(), action);
         let input =
             (scopes.iter()).any(|w| w.overlaps(When::EditorOrFind) || w.overlaps(When::Panel));

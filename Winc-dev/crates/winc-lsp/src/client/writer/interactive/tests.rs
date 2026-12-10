@@ -99,3 +99,44 @@ fn document_highlight_request_names_the_position() {
         Some("file:///a.rs")
     );
 }
+
+/// 内联提示按范围请求；获取详情时原样发回服务器给出的提示。
+#[test]
+fn inlay_hint_requests_name_the_range_and_echo_the_hint() {
+    let mut out = String::new();
+    encode(
+        &mut out,
+        4,
+        "file:///a.rs",
+        &InteractiveRequest::InlayHints(span(2, 0, 9)),
+    );
+    let value = Value::parse(&out).unwrap();
+    assert_eq!(
+        value.field("method").and_then(Value::text).as_deref(),
+        Some("textDocument/inlayHint")
+    );
+    assert_eq!(
+        value
+            .field("params")
+            .and_then(|p| p.field("range"))
+            .unwrap()
+            .0,
+        r#"{"start":{"line":2,"character":0},"end":{"line":2,"character":9}}"#
+    );
+
+    let original = r#"{"position":{"line":0,"character":1},"label":"x","data":7}"#;
+    let hint = crate::protocol::inlay_hint(Value::parse(original).unwrap()).unwrap();
+    out.clear();
+    encode(
+        &mut out,
+        5,
+        "file:///a.rs",
+        &InteractiveRequest::ResolveInlay(Box::new(hint)),
+    );
+    let value = Value::parse(&out).unwrap();
+    assert_eq!(
+        value.field("method").and_then(Value::text).as_deref(),
+        Some("inlayHint/resolve")
+    );
+    assert_eq!(value.field("params").unwrap().0, original);
+}

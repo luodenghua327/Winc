@@ -30,7 +30,7 @@ pub(super) fn remote_test() -> RwLockReadGuard<'static, ()> {
 }
 
 /// 在本进程内启动服务端并登记为到 `name` 的连接：该目标的虚拟路径指向本机的同名路径。
-fn loopback(name: &str) -> winc_backend::Target {
+pub(super) fn loopback(name: &str) -> winc_backend::Target {
     // 对端在本进程内，没有服务进程的程序可以运行：搜索、列出文件改在对端的线程上进行。
     for (name, run) in winc_search::host::COMMANDS {
         remote::register_builtin(name, run);
@@ -296,6 +296,7 @@ fn a_folder_on_a_connected_host_opens_as_the_workspace() {
         error: None,
         rename: None,
         contents: None,
+        save: None,
     };
     app.panels.name_input = Some(new_input(&root.join("src"), "made.rs"));
     app.submit_name_input();

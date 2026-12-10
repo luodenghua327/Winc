@@ -47,6 +47,9 @@ pub enum EditKind {
     Typing,
     /// 其他编辑，各自是独立的撤销单元。
     Other,
+    /// 整体换成了另一份文本：事务不记录修改的文字，撤销、重做时由调用方换回自己保存的文本（见
+    /// [`Restored::replaced`]）。总是独立的撤销单元。
+    Replaced,
 }
 
 /// 一次用户操作产生的全部修改，以及操作前后的选区。
@@ -90,6 +93,20 @@ impl Transaction {
             version: 0,
             bytes: 0,
         }
+    }
+
+    /// 整体替换（[`EditKind::Replaced`]）：选区从 `before` 变为 `after`，调用方为撤销保存的
+    /// 文本占用 `held` 字节，计入撤销栈的内存上限。
+    pub fn replaced(before: Selection, after: Selection, held: usize) -> Self {
+        Self {
+            bytes: held,
+            ..Self::new(Vec::new(), before, after, EditKind::Replaced)
+        }
+    }
+
+    /// 是整体替换（[`EditKind::Replaced`]）时返回版本号。
+    fn replaced_version(&self) -> Option<u64> {
+        (self.kind == EditKind::Replaced).then_some(self.version)
     }
 
     /// 按顺序应用全部修改。

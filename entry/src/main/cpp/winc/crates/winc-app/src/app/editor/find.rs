@@ -23,9 +23,15 @@ impl App {
     /// `replace` 为 `true` 时同时展开替换；此时如果已有查找内容，焦点直接放到替换输入框。
     /// 没有可显示文本的文档时不打开。
     pub(in crate::app) fn open_search(&mut self, replace: bool) {
+        self.open_find(replace, true);
+    }
+
+    /// 打开查找条：`seed` 为真时预填选中的文字或光标下的词（见 [`Self::search_seed`]），否则
+    /// 清空查找内容，打开时不查找。
+    pub(in crate::app) fn open_find(&mut self, replace: bool, seed: bool) {
         // 可编辑的差异标签中查找右侧的文件。
         if self.editable_diff_active() {
-            self.in_diff_search(|app| app.open_search(replace));
+            self.in_diff_search(|app| app.open_find(replace, seed));
             return;
         }
         // 只读的差异快照不能替换，按只查找打开。
@@ -37,7 +43,10 @@ impl App {
         }
         self.finish_name_input();
 
-        if let Some(seed) = self.search_seed() {
+        if !seed {
+            self.bars.find.input.set_text("");
+            self.bars.search.query.clear();
+        } else if let Some(seed) = self.search_seed() {
             // 被替换的旧查找内容记入历史，按 `↑` 可以恢复。
             self.bars.find.input.remember();
             self.bars.find.input.set_text(&seed);
@@ -162,8 +171,9 @@ impl App {
         self.bars.find.replace_input.remember();
     }
 
-    /// 关闭查找条，并把焦点还给编辑区。
+    /// 关闭查找条，并把焦点还给编辑区。Vim 等着的查找在下一次同步时放弃（见 `App::vim_sync`）。
     pub(in crate::app) fn close_search(&mut self) {
+        self.bars.find.vim = None;
         self.remember_search();
         self.stop_line_filter();
         self.bars.find.open = false;
@@ -734,8 +744,8 @@ impl App {
         self.select(end, start);
     }
 
-    /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起），并把该行滚动到可见
-    /// 区域顶部起约 1/3 处。
+    /// 选中第 `line` 行第 `col` 列起的 `len` 个字符（行号、列号都从 0 起；见
+    /// [`App::select_target`]），并把该行滚动到可见区域顶部起约 1/3 处。
     ///
     /// 先滚动（展开所在的折叠）再选中：选中时只需横向滚动，使选区的末端可见。
     pub(in crate::app) fn go_to(&mut self, line: usize, col: usize, len: usize) {
@@ -744,7 +754,7 @@ impl App {
         };
         let start = doc.text().line_col_to_pos(line, col);
         self.scroll_to_line(line, 1.0 / 3.0, false);
-        self.select(start, start + len);
+        self.select_target(start, start + len);
     }
 }
 
@@ -803,4 +813,7 @@ pub struct FindBar {
     pub(crate) input: TextField,
     /// 查找条中的替换输入；内容变化后同步到 `search.replacement`。
     pub(crate) replace_input: TextField,
+    /// 查找条由 Vim 的 `/`、`?` 打开时的查找方向和打开时的大小写选项：回车时把查找内容交给
+    /// Vim 查找，`Esc` 时放弃（见 `App::vim_open_find`）。
+    pub(in crate::app) vim: Option<crate::app::vim::VimFind>,
 }

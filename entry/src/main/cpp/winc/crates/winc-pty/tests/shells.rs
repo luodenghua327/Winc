@@ -379,6 +379,8 @@ fn only_ssh_shells_offer_winc_and_send_ordered_open_requests() {
                 },
                 integration: None,
                 banner: Vec::new(),
+                replay: Vec::new(),
+                record: None,
             });
             Shell {
                 client,

@@ -26,6 +26,7 @@ mod repo_list;
 mod repository;
 pub(super) mod rewrite;
 mod stepping;
+mod web;
 pub(crate) mod worktree;
 
 use crate::app::NoticeAction;
@@ -156,8 +157,100 @@ const SUMMARY_REPOSITORIES: usize = 32;
 
 /// 后台深层查找的结果：（查找的目录，找到的仓库）。
 type ScannedRepositories = (PathBuf, Vec<PathBuf>);
-/// 等着确认的推送：要做的推送、会送出的提交的标题（最新的在前）和总数。
-pub type PushPreview = (commit::PushIntent, Vec<String>, usize);
+/// 等着确认的推送：要做的推送、推送的源、会送出的提交和实际推到的目标。
+pub struct PushPreview {
+    pub intent: commit::PushIntent,
+    /// 推送的源：当前分支、其他本地分支，或推送到某个提交为止。
+    pub source: commit::PushSource,
+    /// 会送出的提交的标题，最新的在前，至多 [`commit::PUSH_PREVIEW`] 个。
+    pub subjects: Vec<String>,
+    /// 会送出的提交数。
+    pub total: usize,
+    /// 实际推到的（远程，目标），见 `Git::push_destination`；推送当前分支到上游或同名的分支时
+    /// 为 `None`，推送其他分支时总是写明。
+    pub destination: Option<(String, String)>,
+}
+
+impl PushPreview {
+    /// 不列出提交的预览：读不出会送出的提交时仍然确认。
+    pub fn empty(intent: commit::PushIntent, source: commit::PushSource) -> Self {
+        Self {
+            intent,
+            source,
+            subjects: Vec::new(),
+            total: 0,
+            destination: None,
+        }
+    }
+
+    /// 读出把当前分支或其中的提交 `source` 按 `intent` 推送时会送出的提交和实际的目标。会访问
+    /// 磁盘，在后台调用。
+    ///
+    /// # Errors
+    ///
+    /// 读不出会送出的提交时返回 `git` 给出的原因。
+    pub fn read(
+        git: &winc_editor::git::Git,
+        root: &Path,
+        intent: commit::PushIntent,
+        source: commit::PushSource,
+    ) -> Result<Self, String> {
+        use winc_editor::git::Outgoing;
+        let (target, publish) = match &intent {
+            commit::PushIntent::Publish(remote) => (Outgoing::Publish, Some(remote.as_str())),
+            _ => (Outgoing::Upstream, None),
+        };
+        let (subjects, total) = git.outgoing(root, target, &source.rev(), commit::PUSH_PREVIEW)?;
+        let destination = git.push_destination(root, publish);
+        Ok(Self {
+            intent,
+            source,
+            subjects,
+            total,
+            destination,
+        })
+    }
+
+    /// 读出推送本地分支 `name` 会送出的提交和目标（见 `Git::branch_destination`）：`publish`
+    /// 为真时发布。会访问磁盘，在后台调用。
+    ///
+    /// # Errors
+    ///
+    /// 选不出目标或读不出会送出的提交时返回原因。
+    pub fn read_branch(
+        git: &winc_editor::git::Git,
+        root: &Path,
+        name: &str,
+        publish: bool,
+    ) -> Result<Self, String> {
+        use winc_editor::git::Outgoing;
+        let (remote, target) = git.branch_destination(root, name, publish)?;
+        let target = (target.strip_prefix("refs/heads/").map(str::to_owned)).unwrap_or(target);
+        let (intent, outgoing) = match publish {
+            true => (
+                commit::PushIntent::Publish(remote.clone()),
+                Outgoing::Publish,
+            ),
+            false => {
+                let to = Outgoing::To {
+                    remote: &remote,
+                    branch: &target,
+                };
+                (commit::PushIntent::Push, to)
+            }
+        };
+        let source = commit::PushSource::Branch(name.to_owned());
+        let (subjects, total) =
+            git.outgoing(root, outgoing, &source.rev(), commit::PUSH_PREVIEW)?;
+        Ok(Self {
+            intent,
+            source,
+            subjects,
+            total,
+            destination: Some((remote, target)),
+        })
+    }
+}
 
 /// Git 模块的状态。
 pub(crate) struct GitState {
@@ -979,7 +1072,7 @@ impl App {
                     let tags = scope.spawn(|| git.tags(root, cancel));
                     let remotes = scope.spawn(|| git.remotes(root, cancel));
                     let remote_list = scope.spawn(|| git.remote_list(root, cancel));
-                    let publish_remote = scope.spawn(|| git.publish_target(root));
+                    let publish_remote = scope.spawn(|| git.publish_target(root, None));
                     let pull_rebase = scope.spawn(|| git.pull_rebases(root) == Some(true));
                     let common_dir = scope.spawn(|| git.common_dir(root, cancel));
                     let stashes = scope.spawn(|| git.stashes(root, cancel));
@@ -1363,10 +1456,12 @@ impl App {
 
     /// 在标签 `id`（文件 `path`）关闭后释放其逐行追溯、改动标记、差异标签记录和日志的 `git log`。
     ///
-    /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）。
+    /// 没有其他标签打开同一文件时，同时释放该文件在 `HEAD` 中的内容（基准）；日志都已关闭时，日志
+    /// 的位置回到设置（见 [`App::settle_log_placement`]）。
     pub(super) fn forget_git_document(&mut self, id: DocumentId, path: Option<&Path>) {
         self.git.blame.forget(id);
         self.git.log.forget(id);
+        self.settle_log_placement();
         self.git.changes.forget_document(id);
         self.git.diff_tabs.remove(&id);
         if self.git.combined.as_ref().is_some_and(|t| t.doc == id) {

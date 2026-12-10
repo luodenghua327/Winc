@@ -108,10 +108,6 @@ impl App {
             self.hits.project,
             self.outline_divider(),
         ];
-        // 大纲在编辑区右侧时，那一栏的顶部与顶栏同高。
-        if self.outline_on_right() {
-            client.push(l.outline);
-        }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。
         if self.window.controls {
             client.extend(self.window_control_rects().map(|(r, _)| r));
@@ -346,6 +342,7 @@ impl App {
             Target::Blame(line) => Hover::Blame(line),
             Target::InlineBlame(line) => Hover::InlineBlame(line),
             Target::ChangeMark(hunk) => Hover::ChangeMark(hunk),
+            Target::Editor if let Some(hit) = self.inlay_hit(x, y) => Hover::Inlay(hit.spot),
             Target::Editor | Target::Gutter
                 if let Some(index) = self
                     .hits
@@ -401,6 +398,9 @@ impl App {
 
     pub(super) fn target_at(&self, x: f32, y: f32) -> Target {
         if self.picker_chooses_form_base() {
+            if let Some(target) = self.list_scrollbar_at(Scrollbar::Picker, x, y) {
+                return target;
+            }
             return if self.layout.picker.contains(x, y) {
                 Target::Picker
             } else {
@@ -493,13 +493,14 @@ impl App {
                 .find(|(rect, _)| rect.contains(x, y))
                 .map_or(Target::Blocked, |&(_, action)| Target::Conflict(action));
         }
-        // 快速打开面板位于编辑区和侧栏之上。
+        // 快速打开面板位于编辑区和侧栏之上；结果列表的滚动条位于行的右端，先于行判断。
         if self.overlays.picker.open && l.picker.contains(x, y) {
-            return Target::Picker;
+            return (self.list_scrollbar_at(Scrollbar::Picker, x, y)).unwrap_or(Target::Picker);
         }
         // 在文件中查找的对话框浮在编辑区和侧栏之上。
         if let Some(part) = self.search_dialog_part_at(x, y) {
-            return Target::SearchDialog(part);
+            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+                .unwrap_or(Target::SearchDialog(part));
         }
         // Git 面板最大化时盖在侧栏、编辑区和终端上面：先于它们判断。
         if let Some(target) = self.git_panel_target(x, y) {
@@ -663,7 +664,8 @@ impl App {
             return Target::TitleBar;
         }
         if let Some(part) = self.docked_part_at(x, y) {
-            return Target::SearchDock(part);
+            return (self.list_scrollbar_at(Scrollbar::SearchResults, x, y))
+                .unwrap_or(Target::SearchDock(part));
         }
         if self.terminal_contains(x, y) {
             if self
@@ -809,6 +811,11 @@ impl App {
         Target::None
     }
 
+    /// 鼠标在结果列表 `bar` 的滚动条上时返回它，见 [`Self::list_scrollbar_grab`]。
+    fn list_scrollbar_at(&self, bar: Scrollbar, x: f32, y: f32) -> Option<Target> {
+        (self.list_scrollbar_grab(bar, x, y)).map(|grab| Target::Scrollbar(bar, grab))
+    }
+
     /// 返回鼠标所在的可点击滚动条，以及此时按下后抓住滑块的位置。
     ///
     /// 抓取位置为到滑块起点的距离（逻辑像素）；点在滑块之外时抓住滑块中点，滑块跳到鼠标处。
@@ -823,7 +830,6 @@ impl App {
                 len / 2.0
             }
         };
-
         // 搜索视图的结果列表与文件树占用侧栏中的同一区域，先判断结果列表。
         if self.panel_shown() {
             let results = self.panel_parts().results;
@@ -1059,7 +1065,7 @@ impl App {
     }
 
     /// `(x, y)` 处最上层的部件是否遮挡下方且自身没有右键菜单：卡片、补全列表、工具栏、标题
-    /// 列表、在文件中查找的对话框和底部面板的「搜索」标签，以及输入条。右键点在这些部件上时
+    /// 列表、在文件中查找的对话框和辅助栏的「搜索」标签，以及输入条。右键点在这些部件上时
     /// 不弹出下方部件的菜单。
     pub(in crate::app) fn blocks_context_menu(&self, x: f32, y: f32) -> bool {
         matches!(
@@ -1235,11 +1241,7 @@ impl App {
         } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
             || self.pointer.hover == Hover::OutlineDivider
         {
-            if self.outline_on_right() {
-                CursorIcon::ColResize
-            } else {
-                CursorIcon::RowResize
-            }
+            CursorIcon::RowResize
         } else if let Some(axis) = self.pane_divider_axis() {
             match axis {
                 winc_editor::panes::Axis::Row => CursorIcon::ColResize,
@@ -1269,6 +1271,12 @@ impl App {
             } else {
                 CursorIcon::RowResize
             }
+        } else if self.split_divider_active() {
+            if self.split_position().vertical() {
+                CursorIcon::RowResize
+            } else {
+                CursorIcon::ColResize
+            }
         } else if matches!(
             self.pointer.drag,
             Drag::Splitter { .. }
@@ -1276,11 +1284,9 @@ impl App {
                 | Drag::LogBranches { .. }
                 | Drag::DiffFiles { .. }
                 | Drag::LogColumn { .. }
-                | Drag::SplitDivider { .. }
         ) || matches!(
             self.pointer.hover,
             Hover::Splitter
-                | Hover::SplitDivider
                 | Hover::Log(crate::app::git::log::LogTarget::Divider)
                 | Hover::Log(crate::app::git::log::LogTarget::BranchesEdge)
                 | Hover::Log(crate::app::git::log::LogTarget::AuthorEdge)
@@ -1339,7 +1345,7 @@ impl App {
 pub(super) enum Target {
     /// 在文件中查找的对话框中的部位。
     SearchDialog(crate::app::workspace::search_dialog::DialogPart),
-    /// 底部面板「搜索」标签中的部位。
+    /// 辅助栏的「搜索」标签中的部位。
     SearchDock(crate::app::workspace::search_dialog::DialogPart),
     /// 遮挡下方但此处没有按钮的区域：提示条、卡片的空白处，以及前台以外窗格的标签栏控件。
     ///

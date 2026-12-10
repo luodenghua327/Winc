@@ -650,3 +650,30 @@ fn down_after_a_trailing_code_block_adds_a_paragraph() {
     assert_eq!(with_caret(&app), "前文\n\n```\nx\n```\n\n|");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `.mmd` 文件整个按一张图预览，预览只读；源码中的反引号不会提前结束图。
+#[test]
+fn mermaid_files_preview_as_one_diagram() {
+    let dir = sample_folder("mermaid-file");
+    let path = dir.join("flow.mmd");
+    let source = "flowchart LR\n```\n    A[开始] --> B[结束]\n";
+    std::fs::write(&path, source).unwrap();
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.preview_kind(), Some(winc_editor::PreviewKind::Mermaid));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    shoot_if_asked(&mut app, "mermaid-file");
+    let parsed = app.preview.markdown.parsed.clone().unwrap();
+    assert_eq!(parsed.blocks.len(), 1);
+    let winc_preview::markdown::Block::Code { lang, text, .. } = &parsed.blocks[0] else {
+        panic!("应是代码块");
+    };
+    assert_eq!(
+        (lang.as_str(), text.as_str()),
+        ("mermaid", source.trim_end())
+    );
+    assert!(!app.markdown_live());
+    let _ = std::fs::remove_dir_all(&dir);
+}

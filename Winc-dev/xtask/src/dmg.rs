@@ -77,11 +77,13 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     .map_err(io)?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(io)?;
     write_services_menu(&contents.join("Resources"))?;
-    // 远端的服务进程不是本应用的一部分：放在 Resources 中，由应用的签名一并封存。macOS 的程序
-    // 由链接器连同签名一起产出，上传到那台主机后直接运行。没有构建过（`cargo xtask server`）时
-    // 不带，这个应用包不能连接远端主机。
+    // 远端的服务进程：发布的构建记下了它们（`WINC_REMOTE_SERVERS`），连接时按需下载，不放进
+    // 应用包。没有记下时（自己构建）放在 Resources 中，由应用的签名一并封存；macOS 的程序由链接器
+    // 连同签名一起产出，上传到那台主机后直接运行。也没有构建过（`cargo xtask server`）时不带，这个
+    // 应用包不能连接远端主机。
+    let recorded = std::env::var_os("WINC_REMOTE_SERVERS").is_some();
     let mut servers = 0;
-    for (_, name) in crate::server::PROGRAMS {
+    for (_, name) in crate::server::PROGRAMS.iter().filter(|_| !recorded) {
         let built = crate::server::dir().join(name);
         if built.is_file() {
             std::fs::copy(&built, contents.join("Resources").join(name)).map_err(io)?;
@@ -111,7 +113,7 @@ pub fn app(target: Option<&str>, prebuilt: bool) -> Result<(PathBuf, String), St
     run(Command::new("codesign")
         .args(["--verify", "--strict"])
         .arg(&app))?;
-    if servers < crate::server::PROGRAMS.len() {
+    if !recorded && servers < crate::server::PROGRAMS.len() {
         println!("没有构建远端的服务进程（cargo xtask server）：这个应用包不能连接远端主机");
     }
     if !updates.enabled() {
@@ -693,6 +695,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "c",
     "cc",
     "cfg",
+    "cj",
     "cjs",
     "cl",
     "clj",
@@ -717,6 +720,8 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "desktop",
     "diff",
     "dockerfile",
+    "dts",
+    "dtsi",
     "dtx",
     "edn",
     "env",
@@ -730,9 +735,11 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "fsi",
     "fsproj",
     "fsx",
+    "gd",
     "gemspec",
     "geojson",
     "go",
+    "godot",
     "gql",
     "gradle",
     "graphql",
@@ -783,6 +790,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "markdown",
     "md",
     "mdown",
+    "mermaid",
     "mjs",
     "mk",
     "mkd",
@@ -792,11 +800,13 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "mll",
     "mly",
     "mm",
+    "mmd",
     "mts",
     "ndjson",
     "nix",
     "njk",
     "nomad",
+    "nu",
     "nunjucks",
     "nuspec",
     "patch",
@@ -842,8 +852,10 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "storyboard",
     "sty",
     "sublime-project",
+    "sv",
     "svelte",
     "svg",
+    "svh",
     "swift",
     "t",
     "tab",
@@ -854,13 +866,17 @@ const TEXT_EXTENSIONS: &[&str] = &[
     "tfvars",
     "toml",
     "tpp",
+    "tres",
     "ts",
+    "tscn",
     "tsv",
     "tsx",
     "txt",
     "typ",
+    "v",
     "vbproj",
     "vcxproj",
+    "vh",
     "vue",
     "webmanifest",
     "winc-project",

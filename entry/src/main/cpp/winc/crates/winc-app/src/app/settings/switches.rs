@@ -6,12 +6,18 @@ impl App {
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace == Some(true)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline == Some(true),
             Setting::FormatOnSave => self.config.format_on_save == Some(true),
             Setting::FixOnSave => self.config.fix_on_save == Some(true),
             Setting::LspAutoStart => self.config.lsp_auto_start == Some(true),
+            Setting::LspInlayHints => self.lsp_inlays_enabled(),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
+            Setting::CloseWhenEmpty => self.config.close_when_empty == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::NewFileOnStartup => self.config.new_file_on_startup == Some(true),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste != Some(false),
@@ -38,14 +44,17 @@ impl App {
             Setting::StatusBar => self.config.status_bar != Some(false),
             Setting::FullTabNames => self.config.full_tab_names != Some(false),
             Setting::CloseTabOnDoubleClick => self.close_tab_on_double_click(),
+            Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click == Some(true),
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::Animations => self.animations_on(),
             Setting::SmoothScrolling => self.smooth_scrolling(),
             Setting::CompactFolders => self.config.compact_folders != Some(false),
+            Setting::TreeDetails => self.tree_details(),
             Setting::AutoReveal => self.auto_reveal(),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers != Some(false),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks == Some(true),
             Setting::MarkdownOutline => self.config.markdown_outline != Some(false),
             Setting::MarkdownDrag => self.config.markdown_drag == Some(true),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
@@ -83,6 +92,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.terminal_cursor_blinks(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
+            Setting::TerminalRestoreOutput => self.config.terminal_restore_output != Some(false),
             Setting::TerminalPrompt => self.config.terminal_prompt != Some(false),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority == Some(true)
@@ -108,6 +118,10 @@ impl App {
         }
         self.vim_forget_option(setting);
         match setting {
+            Setting::TrimTrailingWhitespace => {
+                self.config.files_trim_trailing_whitespace = Some(on)
+            }
+            Setting::InsertFinalNewline => self.config.files_insert_final_newline = Some(on),
             Setting::FormatOnSave => self.config.format_on_save = Some(on),
             Setting::FixOnSave => self.config.fix_on_save = Some(on),
             Setting::LspAutoStart => {
@@ -116,9 +130,14 @@ impl App {
                     self.auto_start_lsp();
                 }
             }
+            Setting::LspInlayHints => {
+                self.config.lsp_inlay_hints = Some(on);
+                self.lsp_inlays_changed();
+            }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
+            Setting::CloseWhenEmpty => self.config.close_when_empty = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::NewFileOnStartup => self.config.new_file_on_startup = Some(on),
             Setting::DetectLanguageOnPaste => self.config.detect_language_on_paste = Some(on),
@@ -155,14 +174,17 @@ impl App {
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::FullTabNames => self.config.full_tab_names = Some(on),
             Setting::CloseTabOnDoubleClick => self.config.close_tab_on_double_click = Some(on),
+            Setting::NewFileOnDoubleClick => self.config.new_file_on_double_click = Some(on),
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::Animations => self.config.ui_animations = Some(on),
             Setting::SmoothScrolling => self.config.smooth_scrolling = Some(on),
             Setting::CompactFolders => self.config.compact_folders = Some(on),
+            Setting::TreeDetails => self.config.tree_show_details = Some(on),
             Setting::AutoReveal => self.config.tree_auto_reveal = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::RemoteImages => self.config.markdown_remote_images = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownStrictBreaks => self.config.markdown_strict_breaks = Some(on),
             Setting::MarkdownOutline => self.config.markdown_outline = Some(on),
             Setting::MarkdownDrag => {
                 self.config.markdown_drag = Some(on);
@@ -220,6 +242,7 @@ impl App {
             Setting::TerminalCursorBlinking => self.config.terminal_cursor_blinking = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
+            Setting::TerminalRestoreOutput => self.config.terminal_restore_output = Some(on),
             Setting::TerminalPrompt => self.config.terminal_prompt = Some(on),
             Setting::TerminalApplicationPriority => {
                 self.config.terminal_application_priority = Some(on)
@@ -243,12 +266,13 @@ impl App {
         ) {
             self.relayout();
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在编辑区右侧时交给编辑区）。
+        // 关掉大纲时焦点在大纲上的，交给文件树（大纲在辅助栏中时交给编辑区）。
         if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            self.focus = if self.outline_right_configured() {
-                Focus::Editor
-            } else {
+            let docked = self.config.outline_position.unwrap_or_default();
+            self.focus = if docked == winc_config::OutlinePosition::Sidebar {
                 Focus::Tree
+            } else {
+                Focus::Editor
             };
         }
         if setting == Setting::DiffInline {
@@ -277,6 +301,9 @@ impl App {
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();
         }
+        if setting == Setting::TreeDetails {
+            self.apply_tree_details();
+        }
         if setting == Setting::RemoteImages {
             self.preview.markdown.forget_images();
         }
@@ -286,8 +313,11 @@ impl App {
         if setting == Setting::GitTrustAllRepositories {
             self.git_trust_all_changed();
         }
-        if setting == Setting::RemoteModule && !on {
-            self.stop_remote();
+        if setting == Setting::RemoteModule {
+            match on {
+                true => self.prepare_remote_servers(false),
+                false => self.stop_remote(),
+            }
         }
         if setting == Setting::LspModule {
             self.lsp_module_changed();
@@ -302,6 +332,9 @@ impl App {
                 self.stop_terminal();
             }
             self.reload_run_configs();
+        }
+        if setting == Setting::TerminalRestoreOutput && !on {
+            self.stop_terminal_outputs();
         }
         self.save_config();
         self.request_redraw();

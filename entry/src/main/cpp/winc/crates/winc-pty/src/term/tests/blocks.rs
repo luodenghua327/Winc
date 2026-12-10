@@ -334,6 +334,22 @@ fn a_prompt_the_shell_redraws_stays_visible_without_wrapping() {
 }
 
 #[test]
+fn a_shell_that_redraws_the_last_prompt_line_keeps_only_that_line_in_place() {
+    // bash 改宽度时回到行首、按原来的行数往上退，只重画提示符的最后一行和已输入的命令。
+    let mut t = term(14, 6);
+    feed(
+        &mut t,
+        "out\r\n\x1b]133;A;redraw=last\x07info-line-012\r\n> echo abc",
+    );
+    t.resize(size(6, 6));
+    feed(&mut t, "\r\x1b[K> echo abc");
+    assert_eq!(t.screen_text(), "out\ninfo-l\nine-01\n2\n> echo\n abc");
+    t.resize(size(14, 6));
+    feed(&mut t, "\r\x1b[K\x1b[A> echo abc");
+    assert_eq!(t.screen_text(), "out\ninfo-line-012\n> echo abc");
+}
+
+#[test]
 fn a_combining_mark_at_the_margin_without_autowrap_joins_the_last_character() {
     let mut t = term(5, 2);
     feed(&mut t, "\x1b[?7labcde\u{301}");

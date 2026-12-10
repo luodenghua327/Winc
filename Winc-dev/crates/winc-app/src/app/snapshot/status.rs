@@ -224,3 +224,30 @@ fn long_crumbs_fold_to_keep_the_message() {
     assert_eq!(shown(&app), (before, edge));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 窗口中画出的状态栏菜单附在状态栏上方，不遮挡状态栏和其中的路径；目录放不下时菜单限在
+/// 状态栏上方的空间内，其余的滚动。
+#[test]
+fn status_bar_menus_sit_above_the_status_bar() {
+    let dir = search_folder("crumb-above");
+    for i in 0..80 {
+        std::fs::write(dir.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.open_path(&root.join("src/main.rs"));
+    paint(&mut app);
+    let bar = app.layout.status;
+
+    app.open_crumb_menu(0);
+    paint(&mut app);
+    let level = &app.popup().unwrap().levels[0];
+    assert!(level.rect.bottom() <= bar.y, "{:?} {bar:?}", level.rect);
+    assert!(level.content > level.rect.h, "放不下的部分滚动");
+    app.dismiss_popup();
+
+    app.open_line_ending_menu();
+    paint(&mut app);
+    let rect = app.popup().unwrap().levels[0].rect;
+    assert!(rect.bottom() <= bar.y, "{rect:?} {bar:?}");
+}

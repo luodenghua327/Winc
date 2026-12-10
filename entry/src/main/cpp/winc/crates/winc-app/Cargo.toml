@@ -14,7 +14,7 @@ winc-core = { path = "../winc-core" }
 winc-syntax = { path = "../winc-syntax" }
 # P1：指向本地 fork（离屏渲染 + OHOS 裁剪，见 cpui-render/Cargo.toml 头注释）。
 cpui-render = { path = "../../../cpui-render" }
-cpui-icons = "0.1"
+cpui-icons = "0.1.4"
 winc-editor = { path = "../winc-editor" }
 winc-lsp = { path = "../winc-lsp" }
 winc-preview = { path = "../winc-preview" }
@@ -32,6 +32,9 @@ notify = { version = "8", default-features = false, features = ["macos_fsevent"]
 unicode-segmentation = "1"
 roxmltree = "0.20"
 tempfile = "3"
+# SHA-256：核对下载的远端服务进程（remote/programs.rs）和 Windows 的更新包（上游 0.2.719
+# 起为通用依赖，ohos 上也参与编译——纯 Rust）。签名库已经带着这个包，版本与它保持一致。
+sha2 = { version = "0.10", default-features = false }
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]
@@ -56,7 +59,6 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 # Windows：系统文件对话框、回收站、COM 接口等。
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }
-sha2 = { version = "0.10", default-features = false }
 windows = { version = "0.62", default-features = false, features = [
     "std",
     "Win32_Foundation",
@@ -84,6 +86,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Input_Pointer",

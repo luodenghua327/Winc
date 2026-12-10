@@ -352,6 +352,7 @@ fn shrinking_averages_and_keeps_transparent_edges_clean() {
     assert!(whole == small.rgba);
     assert_eq!(size_label(245 * 1024), "245 KB");
     assert_eq!(size_label(1_468_006), "1.4 MB");
+    assert_eq!(size_label(3 << 30), "3.0 GB");
 }
 
 #[cfg(target_os = "macos")]

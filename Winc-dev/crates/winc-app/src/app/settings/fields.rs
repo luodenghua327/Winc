@@ -14,9 +14,12 @@ impl App {
 
         let current = match tool_setting(setting) {
             Some((task, id)) => task_commands(&self.config, task).get(id).cloned(),
-            None if let Setting::LspCommand(id) = setting => {
-                self.config.lsp_commands.get(id).cloned()
-            }
+            None if let Setting::LspCommand(id, slot) = setting => self
+                .config
+                .lsp_commands
+                .get(id)
+                .and_then(|list| list.get(slot))
+                .cloned(),
             None if setting == Setting::TerminalShell => self.config.terminal_shell.clone(),
             None if setting == Setting::Proxy => self.config.network_proxy.clone(),
             None if setting == Setting::GitPath => self.config.git_path.clone(),
@@ -110,7 +113,9 @@ impl App {
 
         match tool_setting(setting) {
             Some((task, id)) => self.settings_commit_command(task, id, value),
-            None if let Setting::LspCommand(id) = setting => self.settings_commit_lsp(id, value),
+            None if let Setting::LspCommand(id, slot) = setting => {
+                self.settings_commit_lsp(id, slot, value)
+            }
             None if setting == Setting::TerminalShell => {
                 self.settings.editing = None;
                 self.settings.editing_original = None;

@@ -23,21 +23,34 @@ pub fn text_width_label(choice: winc_config::TextWidth) -> &'static str {
     }
 }
 
-/// 返回「分栏预览位置」中选项 `left` 对应的名称。
-pub fn split_preview_position_label(left: bool) -> &'static str {
-    if left {
-        t!("settings-split-preview-position-left")
-    } else {
-        t!("settings-split-preview-position-right")
+/// 返回「分栏预览位置」中选项 `position` 对应的名称。
+pub fn split_preview_position_label(position: winc_config::SplitPosition) -> &'static str {
+    use winc_config::SplitPosition::{Bottom, Left, Right, Top};
+    match position {
+        Right => t!("settings-split-preview-position-right"),
+        Left => t!("settings-split-preview-position-left"),
+        Bottom => t!("settings-split-preview-position-bottom"),
+        Top => t!("settings-split-preview-position-top"),
     }
 }
 
-/// 返回「大纲位置」设置中选项的名字：`right` 为编辑区右侧，否则为侧栏。
-pub fn outline_position_label(right: bool) -> &'static str {
-    if right {
-        t!("settings-outline-position-right")
-    } else {
-        t!("settings-outline-position-sidebar")
+/// 返回「大纲位置」设置中选项 `position` 的名字。
+pub fn outline_position_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("settings-outline-position-sidebar"),
+        Bottom => t!("settings-outline-position-bottom"),
+        Right => t!("settings-outline-position-right"),
+    }
+}
+
+/// 返回把大纲移到 `position` 的菜单项的名字。
+pub fn outline_move_label(position: winc_config::OutlinePosition) -> &'static str {
+    use winc_config::OutlinePosition::{Bottom, Right, Sidebar};
+    match position {
+        Sidebar => t!("workspace-outline-move-sidebar"),
+        Bottom => t!("workspace-aux-move-bottom"),
+        Right => t!("workspace-aux-move-right"),
     }
 }
 

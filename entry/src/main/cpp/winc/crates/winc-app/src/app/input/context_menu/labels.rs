@@ -10,7 +10,12 @@ impl App {
         match command {
             MenuCommand::OpenRecent(i) | MenuCommand::RemoveRecentFolder(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
-            MenuCommand::ShowTab(i) => self.tab_list_label(i),
+            MenuCommand::ShowTab(i) | MenuCommand::CompareWithTab(i) => self.tab_list_label(i),
+            MenuCommand::CompareWithActive => {
+                let name = self.editor.active().map(|doc| doc.name().into_owned());
+                let name = name.unwrap_or_default();
+                MenuLabel::plain(&t!("menu-compare-with-tab", name = name))
+            }
             MenuCommand::LspProblem(i) => self.lsp_problem_label(i),
             MenuCommand::LspProblemFile(i) => self.lsp_problem_file(i),
             MenuCommand::LspProblemsHidden => self.lsp_problems_hidden_label(),
@@ -36,10 +41,11 @@ impl App {
                 }
             }
             MenuCommand::RunSelect(i) => {
-                let config = self.run.list.get(i);
+                let entry = self.run.list.get(i);
                 // 名字就是命令时不重复显示。
-                let subtitle = config.and_then(|c| {
-                    if self.config_running(c) {
+                let subtitle = entry.and_then(|e| {
+                    let c = &e.config;
+                    if self.config_running(e) {
                         Some(t!(
                             "terminal-run-menu-running",
                             command = c.command.as_str()
@@ -49,7 +55,7 @@ impl App {
                     }
                 });
                 MenuLabel {
-                    title: config.map(|c| c.name.clone()).unwrap_or_default(),
+                    title: entry.map(|e| self.run.label(e)).unwrap_or_default(),
                     subtitle,
                     tooltip: None,
                 }
@@ -134,6 +140,21 @@ impl App {
             }
             MenuCommand::ToolAuto | MenuCommand::ToolPreset(_) => self.tool_label(command),
             MenuCommand::LspServerChoice(i) => self.lsp_server_label(i),
+            MenuCommand::LspLogOf(i) => match &self.overlays.context_menu {
+                Some(ContextMenu {
+                    target: MenuTarget::Lsp(id),
+                    ..
+                }) => self.lsp_log_label(*id, i),
+                _ => MenuLabel::plain(""),
+            },
+            MenuCommand::LogSquashCommits => {
+                let target = self.overlays.context_menu.as_ref().map(|m| &m.target);
+                let count = match target {
+                    Some(MenuTarget::LogCommits(oids)) => oids.len(),
+                    _ => 0,
+                };
+                MenuLabel::plain(&t!("menu-log-squash-count", count = count))
+            }
             MenuCommand::LogCheckout | MenuCommand::LogCherryPick | MenuCommand::LogNewWorktree => {
                 self.log_commit_label(command)
             }

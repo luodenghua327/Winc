@@ -307,6 +307,73 @@ fn bad_format_settings_are_reported_one_by_one() {
     assert_eq!(problems.len(), 9, "{problems:?}");
 }
 
+/// `lsp.commands` 的值可以是一条命令或按顺序排列的多条命令；空白和重复的命令略过。
+#[test]
+fn lsp_commands_accept_a_command_or_a_list() {
+    let (config, problems) = Config::parse(
+        r#"{"lsp": {"commands": {
+                "python": ["ty server", " ", 3, "ruff server", "ty server"],
+                "rust": " rust-analyzer ",
+                "go": 1,
+                "lua": []
+            }}}"#,
+    );
+    assert_eq!(
+        config.lsp_commands,
+        BTreeMap::from([
+            (
+                "python".to_owned(),
+                vec!["ty server".to_owned(), "ruff server".to_owned()]
+            ),
+            ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
+        ])
+    );
+    for expected in [
+        "lsp.commands.python 中的项应为字符串",
+        "lsp.commands.go 应为字符串或字符串数组",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(expected)),
+            "{expected}：{problems:?}"
+        );
+    }
+    assert_eq!(problems.len(), 2, "{problems:?}");
+}
+
+/// `lsp.servers` 的每一项中写错的部分逐项报告并略过，其余部分照常读入。
+#[test]
+fn lsp_servers_keep_the_parts_written_correctly() {
+    let (config, problems) = Config::parse(
+        r#"{"lsp": {"servers": {
+                "gopls": {"settings": [], "env": {"GOFLAGS": "-tags=dev"}, "trace": 1},
+                "clangd": {"initializationOptions": null, "env": {"A": 1}},
+                "ty": "server"
+            }}}"#,
+    );
+    let gopls = LspServer {
+        env: BTreeMap::from([("GOFLAGS".to_owned(), "-tags=dev".to_owned())]),
+        ..LspServer::default()
+    };
+    let clangd = LspServer {
+        initialization_options: Some(Json::Null),
+        ..LspServer::default()
+    };
+    let expected = BTreeMap::from([("clangd".to_owned(), clangd), ("gopls".to_owned(), gopls)]);
+    assert_eq!(config.lsp_servers, expected);
+    for expected in [
+        "lsp.servers.gopls.settings 应为对象",
+        "无法识别 lsp.servers.gopls.trace",
+        "lsp.servers.clangd.env 应为值为字符串的对象",
+        "lsp.servers.ty 应为对象",
+    ] {
+        assert!(
+            problems.iter().any(|p| p.contains(expected)),
+            "{expected}：{problems:?}"
+        );
+    }
+    assert_eq!(problems.len(), 4, "{problems:?}");
+}
+
 /// `remote.localFolders`：键规范为 `目标:/路径`（空段、`.`、`..` 与远端位置的比较方式相同），
 /// 写法不对、目标无效、规范后重复的项逐项报告。
 #[test]
@@ -472,6 +539,7 @@ fn round_trips_through_json() {
         hot_exit: Some(false),
         confirm_close: Some(true),
         quit_on_last_window_close: Some(true),
+        close_when_empty: Some(true),
         restore_folder: Some(false),
         new_file_on_startup: Some(true),
         default_language: Some("markdown".to_string()),
@@ -487,7 +555,7 @@ fn round_trips_through_json() {
         minimap: Some(true),
         mark_unsaved_changes: Some(true),
         outline: Some(false),
-        outline_right: Some(true),
+        outline_position: Some(OutlinePosition::Bottom),
         render_whitespace: Some(RenderWhitespace::Trailing),
         bracket_pair_guides: Some(BracketGuides::Active),
         bracket_pair_guides_horizontal: Some(BracketGuides::All),
@@ -498,6 +566,7 @@ fn round_trips_through_json() {
         status_bar: Some(false),
         full_tab_names: Some(false),
         close_tab_on_double_click: Some(true),
+        new_file_on_double_click: Some(true),
         restore_window: Some(false),
         theme: Some(ThemeChoice::Dark),
         light_theme: Some("paper".to_string()),
@@ -505,10 +574,11 @@ fn round_trips_through_json() {
         language: Some(LocaleChoice::Fixed(winc_i18n::Locale::EnUs)),
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
-        split_preview_left: Some(true),
+        split_preview_position: Some(SplitPosition::Top),
         markdown_font: Some("LXGW Neo XiHei".to_string()),
         markdown_size: Some(14.0),
         markdown_line_numbers: Some(false),
+        markdown_strict_breaks: Some(true),
         markdown_outline: Some(false),
         markdown_drag: Some(true),
         markdown_shortcuts: Some(false),
@@ -525,6 +595,7 @@ fn round_trips_through_json() {
         preview_on_click: Some(true),
         tree_auto_reveal: Some(false),
         tree_sort_order: Some(TreeSortOrder::Modified),
+        tree_show_details: Some(true),
         external_terminal: Some("test-terminal".to_string()),
         vim_enabled: Some(true),
         vim_clipboard: Some(VimClipboard::Always),
@@ -553,6 +624,7 @@ fn round_trips_through_json() {
         terminal_shell: Some("wsl.exe -d Ubuntu".to_owned()),
         terminal_shell_integration: Some(false),
         terminal_confirm_close: Some(false),
+        terminal_restore_output: Some(false),
         terminal_prompt: Some(false),
         terminal_copy_on_select: Some(true),
         terminal_right_click: Some(TerminalRightClick::CopyOrPaste),
@@ -572,6 +644,7 @@ fn round_trips_through_json() {
         git_commit_history: Some(true),
         git_line_counts: Some(false),
         git_auto_fetch: Some(true),
+        git_forges: BTreeMap::from([("git.corp.com".into(), "gitlab".into())]),
         git_staging_area: Some(true),
         git_combined_diff: Some(true),
         repository_scan_depth: Some(4),
@@ -586,7 +659,7 @@ fn round_trips_through_json() {
             ("devbox:2222:/home/me".to_string(), r"Z:\".to_string()),
             ("me@build:/".to_string(), "~/mnt/build".to_string()),
         ]),
-        keymap: Some("vscode".to_owned()),
+        keymap: Some("eclipse".to_owned()),
         shortcuts: [
             ("quickOpen".to_owned(), vec!["cmd+p".to_owned()]),
             ("format".to_owned(), Vec::new()),
@@ -602,6 +675,8 @@ fn round_trips_through_json() {
         ai_verify_certificate: Some(false),
         ai_headers: BTreeMap::from([("x-opencode-session".into(), "winc".into())]),
         files_exclude: Some(vec![".git".to_string(), "!.github".to_string()]),
+        files_trim_trailing_whitespace: Some(true),
+        files_insert_final_newline: Some(false),
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         format_commands: BTreeMap::from([(
@@ -612,7 +687,25 @@ fn round_trips_through_json() {
         fix_commands: BTreeMap::from([("python".to_string(), "ruff check --fix -".to_string())]),
         lsp_enabled: Some(false),
         lsp_auto_start: Some(true),
-        lsp_commands: BTreeMap::from([("python".to_owned(), "pylsp".to_owned())]),
+        lsp_inlay_hints: Some(false),
+        lsp_commands: BTreeMap::from([
+            (
+                "python".to_owned(),
+                vec!["ty server".to_owned(), "ruff server".to_owned()],
+            ),
+            ("rust".to_owned(), vec!["rust-analyzer".to_owned()]),
+        ]),
+        lsp_servers: BTreeMap::from([
+            (
+                "rust-analyzer".to_owned(),
+                LspServer {
+                    settings: Json::parse(r#"{"rust-analyzer":{"check":{"command":"clippy"}}}"#),
+                    initialization_options: Some(Json::Bool(true)),
+                    env: BTreeMap::from([("RA_LOG".to_owned(), "info".to_owned())]),
+                },
+            ),
+            ("clangd".to_owned(), LspServer::default()),
+        ]),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -1151,22 +1244,28 @@ fn rulers_keep_valid_columns_in_order() {
 fn split_preview_position_defaults_to_right_and_round_trips() {
     let (unset, problems) = Config::parse("{}");
     assert!(problems.is_empty());
-    assert_eq!(unset.split_preview_left, None);
-    assert!(!unset.split_preview_left.unwrap_or_default());
+    assert_eq!(unset.split_preview_position, None);
+    assert_eq!(
+        unset.split_preview_position.unwrap_or_default(),
+        SplitPosition::Right
+    );
     assert!(!unset.to_json().contains("splitPreviewPosition"));
 
-    for (value, left) in [("right", false), ("left", true)] {
+    for (value, position) in ["right", "left", "bottom", "top"]
+        .iter()
+        .zip(SplitPosition::ALL)
+    {
         let json = format!(r#"{{"markdown":{{"splitPreviewPosition":"{value}"}}}}"#);
         let (config, problems) = Config::parse(&json);
         assert!(problems.is_empty());
-        assert_eq!(config.split_preview_left, Some(left));
+        assert_eq!(config.split_preview_position, Some(position));
         let saved = config.to_json();
         assert!(saved.contains(&format!(r#""splitPreviewPosition": "{value}""#)));
         assert_eq!(Config::parse(&saved), (config, Vec::new()));
     }
 
-    let (invalid, problems) = Config::parse(r#"{"markdown":{"splitPreviewPosition":"bottom"}}"#);
-    assert_eq!(invalid.split_preview_left, None);
+    let (invalid, problems) = Config::parse(r#"{"markdown":{"splitPreviewPosition":"below"}}"#);
+    assert_eq!(invalid.split_preview_position, None);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("markdown.splitPreviewPosition"));
 }

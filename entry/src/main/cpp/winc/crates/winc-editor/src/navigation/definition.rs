@@ -10,6 +10,7 @@ use regex::Regex;
 use ropey::Rope;
 use winc_syntax::Language;
 
+use super::symbols::is_c_family;
 use super::usages::token_kinds;
 use crate::workspace::project_search::Query;
 
@@ -118,6 +119,10 @@ enum Check {
     /// Objective-C 的方法写作 `- (类型)名字`，其余情况只能是后接代码块的宏调用
     /// （`each_index(i, n) {`）。`.h` 按 C 识别，C++ 头文件中类内的构造函数因此同样不算。
     UntypedFunction,
+    /// 返回类型单独写在上一行的 C 系函数定义和原型（`static int` 换行 `parse(…)`）：只在 C 系
+    /// 语言中、上一行是返回类型时算（[`return_type_above`]）；只看一行时不算。函数体内的语句
+    /// 都有缩进，顶格的 `parse(…);` 前面又是返回类型时只能是原型，不是调用。
+    ReturnTypeAbove,
     /// 多行枚举的成员必须位于 `enum` 块内（[`in_enum`]），以区别逐行书写的实参；只看一行时不检查。
     Enumerator,
 }
@@ -208,6 +213,16 @@ fn forms(name: &str, local: bool) -> Vec<(String, Form)> {
             Form {
                 kind: Kind::Declaration,
                 check: Check::Statement,
+            },
+        ),
+        // 返回类型单独写在上一行的 C 系函数定义和原型：名字顶格，左花括号和后面的形参可以在
+        // 下一行。形参以名字或 `)` 开头：其他语言顶格的调用常以字符串开头（`test('…', …)`），
+        // 项目搜索不必读入这些文件再排除。
+        (
+            format!(r"^(?P<NAME>{escaped})\s*\(\s*(?:[\w)].*)?$"),
+            Form {
+                kind: Kind::Declaration,
+                check: Check::ReturnTypeAbove,
             },
         ),
         // Ruby 的属性：`attr_reader :name, :size`。
@@ -452,15 +467,19 @@ impl Finder {
 
     /// 返回 `line` 中的定义；`line` 不含定义时返回 `None`。
     ///
-    /// 只看这一行，不检查多行枚举成员的上下文，见 [`Self::definition_at`]。
+    /// 只看这一行，不检查多行枚举成员的上下文；返回类型写在上一行的 C 函数需要上一行，不算。
+    /// 见 [`Self::definition_at`]。
     pub fn definition(&self, line: &str) -> Option<Definition> {
-        self.matched(line).map(|(definition, _)| definition)
+        self.matched(line)
+            .filter(|&(_, check)| check != Check::ReturnTypeAbove)
+            .map(|(definition, _)| definition)
     }
 
     /// 返回语言为 `language` 的 `text` 中第 `index` 行（内容为 `line`）的定义。
     ///
     /// 多行枚举的成员必须位于 `enum` 块内；块内的 `NAME = 值,` 算声明而非赋值。不写返回类型的
-    /// 函数写法（`name(…) {`）在 C 和 Objective-C 中只在上一行是返回类型时算定义。
+    /// 函数写法（`name(…) {`）在 C 和 Objective-C 中、顶格的 `name(…)` 在 C 系语言中，只在上一行
+    /// 是返回类型时算定义。
     pub fn definition_at(
         &self,
         text: &Rope,
@@ -473,6 +492,9 @@ impl Finder {
             (Check::Enumerator, _) => in_enum(text, index).then_some(definition),
             (Check::UntypedFunction, _) if matches!(language.id, "c" | "objective-c") => {
                 (!definition.indented && return_type_above(text, index)).then_some(definition)
+            }
+            (Check::ReturnTypeAbove, _) => {
+                (is_c_family(language) && return_type_above(text, index)).then_some(definition)
             }
             (_, Kind::Assignment) if definition.indented && in_enum(text, index) => {
                 definition.kind = Kind::Declaration;
@@ -495,7 +517,9 @@ impl Finder {
         let rejected = match form.check {
             Check::Statement => returns_nothing(before),
             Check::CDeclaration => not_a_type(before),
-            Check::None | Check::UntypedFunction | Check::Enumerator => false,
+            Check::None | Check::UntypedFunction | Check::ReturnTypeAbove | Check::Enumerator => {
+                false
+            }
         };
         if rejected {
             return None;
@@ -559,19 +583,22 @@ fn returns_nothing(before: &str) -> bool {
     NOT_RETURN_TYPES.contains(&word)
 }
 
-/// `text` 中第 `index` 行的上一行是否为单独成行的返回类型（`static int`、`struct node *`）：
-/// 顶格书写，不是预处理指令，不含 `;`、`=`、花括号，以名字或 `*` 结尾且最后一个单词不是
-/// 语句关键字。
+/// `text` 中第 `index` 行的上一行是否为单独成行的返回类型（`static int`、`struct node *`、
+/// `const std::string &`、`std::vector<int>`）：顶格书写，不是预处理指令，不含 `;`、`=`、
+/// 花括号，以名字、`*`、`&` 或 `>` 结尾且最后一个单词不是语句关键字。行末注释不计。
 fn return_type_above(text: &Rope, index: usize) -> bool {
     let Some(above) = index.checked_sub(1) else {
         return false;
     };
     let content: String = text.line(above).chars().collect();
-    let code = content.split("//").next().unwrap_or_default().trim_end();
+    let mut code = content.split("//").next().unwrap_or_default().trim_end();
+    if let Some(open) = code.strip_suffix("*/").and_then(|c| c.rfind("/*")) {
+        code = code[..open].trim_end();
+    }
     let first = code.chars().next();
     first.is_some_and(|c| !c.is_whitespace() && c != '#')
         && !code.contains([';', '=', '{', '}'])
-        && code.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '*')
+        && code.ends_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '*' | '&' | '>'))
         && !returns_nothing(code)
 }
 

@@ -124,3 +124,37 @@ fn vim_capital_g_in_file_tree_jumps_without_extending_selection() {
     app.pointer.modifiers = ModifiersState::empty();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `v` 之后的移动扩展选区，状态栏显示「可视」，`Esc` 结束可视选择、选区收回到当前行；`f` 打开
+/// 文件树的过滤框（#878）。
+#[test]
+fn the_file_tree_selects_with_v_and_filters_with_f() {
+    let (mut app, dir) = vim_app("vim-tree-visual", "one\n");
+    app.show_files();
+    paint(&mut app);
+    let key = |c: &str| Key::Character(c.into());
+    app.editor.workspace.as_mut().unwrap().select(Some(0));
+    app.focus = Focus::Tree;
+    for typed in ["v", "j", "j"] {
+        assert!(app.vim_list_key(&key(typed), typed), "{typed}");
+    }
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert_eq!((0..3).filter(|&i| ws.is_selected(i)).count(), 3);
+    assert_eq!(ws.selected, Some(2));
+    assert_eq!(app.vim_status().as_deref(), Some("可视"));
+    app.on_key_tree(&Key::Named(NamedKey::Escape));
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(!ws.multi_selected() && ws.selected == Some(2));
+    assert_eq!(app.vim_status(), None);
+    // 可视选择中点到编辑区：可视选择结束，回到文件树后的移动不再扩选。
+    assert!(app.vim_list_key(&key("v"), "v"));
+    let text = app.layout.text;
+    click(&mut app, (text.x + 40.0, text.y + 10.0));
+    app.focus = Focus::Tree;
+    assert!(app.vim_list_key(&key("k"), "k"));
+    assert!(!app.editor.workspace.as_ref().unwrap().multi_selected());
+
+    assert!(app.vim_list_key(&key("f"), "f"));
+    assert_eq!(app.focus, Focus::TreeFilter);
+    let _ = std::fs::remove_dir_all(&dir);
+}

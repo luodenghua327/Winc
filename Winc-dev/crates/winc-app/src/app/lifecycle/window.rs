@@ -435,9 +435,11 @@ impl App {
 
         self.place_git_panel();
         self.place_terminal();
-        self.place_outline_column();
+        self.place_docked_outline();
         self.place_window_controls();
         self.place_panes();
+        // 编辑区宽度已定：合并提交的审阅按它决定显示三栏还是两栏差异，之后的排布按结果进行。
+        self.fit_merge_review();
         // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
         // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
         let doc = self.editor.active().map(|d| d.id);
@@ -451,13 +453,6 @@ impl App {
             self.layout.search.y += top;
         }
         self.place_editor_parts();
-        // 快速打开以整个窗口为基准，侧栏和终端的宽度不影响其位置。
-        if self.overlays.picker.open && self.picker_in_text_mode() {
-            let window = self.layout.window;
-            let width = PICKER_WIDTH.min(window.w - 48.0).max(0.0);
-            self.layout.picker.w = width;
-            self.layout.picker.x = (window.x + (window.w - width) / 2.0).round();
-        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_git_picker();
@@ -467,6 +462,7 @@ impl App {
         }
 
         self.place_outline();
+        self.place_tree_filter();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
         if self.panels.sidebar.view == SidebarView::Search {
             let tree = self.layout.tree;
@@ -599,60 +595,39 @@ impl App {
         );
     }
 
-    /// 分栏预览：编辑区左右分开，一边是行号栏和文字，另一边画预览，中间一道分隔线。预览默认在
-    /// 右边，`split_preview_left` 为真时在左边。
+    /// 分栏预览：编辑区按 [`App::split_position`] 左右或上下分开，一边是行号栏和文字，另一边
+    /// 画预览，中间一道分隔线。
     ///
-    /// 左边占的比例按 `split_share`（默认各占一半），两边都至少留 `SPLIT_MIN`。编辑区太窄、
-    /// 两边都放不下 `SPLIT_MIN` 时不分，只显示源代码。
+    /// 在前的一边（左边或上边）占的比例按 `split_share`（默认各占一半），两边都至少留
+    /// `SPLIT_MIN`。编辑区太窄（上下分栏时太矮）、两边都放不下 `SPLIT_MIN` 时不分，只显示源代码。
     fn place_split(&mut self) {
-        // 分栏时每一半的最小宽度（逻辑像素，取自调参）。
+        // 分栏时每一边的最小宽度或高度（逻辑像素，取自调参）。
         const SPLIT_MIN: f32 = 240.0;
         // 分隔线两侧各放宽的可拖动范围（逻辑像素，取自调参）。
         const GRIP: f32 = 4.0;
         let share = self.preview.split_share.unwrap_or(0.5);
+        let position = self.split_position();
         let l = &mut self.layout;
         l.split = Rect::default();
         l.split_divider = Rect::default();
         let split = self.editor.active().map(|d| d.preview_mode());
-        if split != Some(winc_editor::PreviewMode::Split) || l.editor.w < SPLIT_MIN * 2.0 {
+        let total = if position.vertical() {
+            l.editor.h
+        } else {
+            l.editor.w
+        };
+        if split != Some(winc_editor::PreviewMode::Split) || total < SPLIT_MIN * 2.0 {
             return;
         }
-        let left = (l.editor.w * share)
-            .round()
-            .clamp(SPLIT_MIN, l.editor.w - SPLIT_MIN);
-        l.split_divider = Rect::new(
-            l.editor.x + left - GRIP,
-            l.editor.y,
-            2.0 * GRIP + 1.0,
-            l.editor.h,
-        );
-        let (editor_width, shrink) = if self.config.split_preview_left == Some(true) {
-            l.split = Rect::new(l.editor.x, l.editor.y, left, l.editor.h);
-            let shift = left + 1.0;
-            let width = l.editor.w - shift;
-            l.editor.x += shift;
-            l.gutter.x += shift;
-            l.text.x += shift;
-            if l.search.h > 0.0 {
-                // 编辑区右边缘不变，横向空间不足时收窄查找条。
-                let search_width = l.search.w.min(width - SCROLLBAR_HIT - 16.0);
-                l.search.x += l.search.w - search_width;
-                l.search.w = search_width;
-            }
-            (width, shift)
+        let first = (total * share).round().clamp(SPLIT_MIN, total - SPLIT_MIN);
+        let e = l.editor;
+        if position.vertical() {
+            l.split_divider = Rect::new(e.x, e.y + first - GRIP, e.w, 2.0 * GRIP + 1.0);
+            place_split_rows(l, position.preview_first(), first);
         } else {
-            let shrink = l.editor.w - left;
-            l.split = Rect::new(
-                l.editor.x + left + 1.0,
-                l.editor.y,
-                shrink - 1.0,
-                l.editor.h,
-            );
-            l.search.x -= shrink;
-            (left, shrink)
-        };
-        l.editor.w = editor_width;
-        l.text.w = (l.text.w - shrink).max(0.0);
+            l.split_divider = Rect::new(e.x + first - GRIP, e.y, 2.0 * GRIP + 1.0, e.h);
+            place_split_columns(l, position.preview_first(), first);
+        }
     }
 
     /// 终端面板开着时从编辑区划出空间：先从右边切出整个一栏，再从剩下的编辑区卡片下面切出
@@ -712,7 +687,6 @@ impl App {
                 Rect::default(),
             );
         }
-        let outline = self.outline_column_room();
         let l = &mut self.layout;
         let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
         let (card, divider) = if right {
@@ -724,19 +698,13 @@ impl App {
                 w if w > 0.0 => w,
                 _ => terminal::DEFAULT_WIDTH,
             };
-            // 编辑区右侧的大纲紧贴编辑区、排在面板里侧：面板先让出它的宽度，至少保留最小宽度。
-            let most = (room - outline).max(terminal::MIN_WIDTH);
-            let w = w.clamp(terminal::MIN_WIDTH, most);
+            let w = w.clamp(terminal::MIN_WIDTH, room);
             let shrink = ((w + ISLAND_GAP) * shown).round();
             for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
                 rect.w = (rect.w - shrink).max(0.0);
             }
-            // 查找条贴着编辑区右边；⌘P 面板在编辑区里居中，放不下时变窄。
+            // 查找条贴着编辑区右边。
             l.search.x -= shrink;
-            if l.picker.w > 0.0 {
-                l.picker.w = l.picker.w.min(l.editor.w - 48.0).max(0.0);
-                l.picker.x = (l.editor.x + (l.editor.w - l.picker.w) / 2.0).round();
-            }
             let top = l.top_bar.y;
             let h = l.editor.bottom() - top;
             (
@@ -979,7 +947,7 @@ impl App {
         self.sync_window_input();
 
         // 高亮状态尚未推算完、大文件尚未搜完时，马上绘制下一帧，不按刷新率等：每帧本身有预算
-        // （高亮 `HIGHLIGHT_BUDGET` 行、查找一个 8 ms 的时间片），已经不比刷新间隔短，按刷新率
+        // （括号对 `BRACKET_BUDGET` 行、查找一个 8 ms 的时间片），已经不比刷新间隔短，按刷新率
         // 等反而常常错过一次刷新。
         let searching =
             self.bars.find.open || self.bars.find.pending_jump.is_some() || self.vim_highlights();
@@ -1207,5 +1175,58 @@ impl Default for WindowState {
             #[cfg(windows)]
             corners_supported: false,
         }
+    }
+}
+
+/// 左右分栏：左边宽 `first`，`preview_left` 为真时预览在左边。
+fn place_split_columns(l: &mut Layout, preview_left: bool, first: f32) {
+    let (editor_width, shrink) = if preview_left {
+        l.split = Rect::new(l.editor.x, l.editor.y, first, l.editor.h);
+        let shift = first + 1.0;
+        let width = l.editor.w - shift;
+        l.editor.x += shift;
+        l.gutter.x += shift;
+        l.text.x += shift;
+        if l.search.h > 0.0 {
+            // 编辑区右边缘不变，横向空间不足时收窄查找条。
+            let search_width = l.search.w.min(width - SCROLLBAR_HIT - 16.0);
+            l.search.x += l.search.w - search_width;
+            l.search.w = search_width;
+        }
+        (width, shift)
+    } else {
+        let shrink = l.editor.w - first;
+        l.split = Rect::new(
+            l.editor.x + first + 1.0,
+            l.editor.y,
+            shrink - 1.0,
+            l.editor.h,
+        );
+        l.search.x -= shrink;
+        (first, shrink)
+    };
+    l.editor.w = editor_width;
+    l.text.w = (l.text.w - shrink).max(0.0);
+}
+
+/// 上下分栏：上边高 `first`，`preview_top` 为真时预览在上边。查找条随源代码一边的上边缘。
+fn place_split_rows(l: &mut Layout, preview_top: bool, first: f32) {
+    let height = if preview_top {
+        l.split = Rect::new(l.editor.x, l.editor.y, l.editor.w, first);
+        let shift = first + 1.0;
+        for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
+            rect.y += shift;
+        }
+        if l.search.h > 0.0 {
+            l.search.y += shift;
+        }
+        l.editor.h - shift
+    } else {
+        let rest = l.editor.h - first;
+        l.split = Rect::new(l.editor.x, l.editor.y + first + 1.0, l.editor.w, rest - 1.0);
+        first
+    };
+    for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
+        rect.h = height;
     }
 }

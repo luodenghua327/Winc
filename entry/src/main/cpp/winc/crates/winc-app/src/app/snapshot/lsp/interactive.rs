@@ -534,3 +534,188 @@ pub(super) fn text(app: &App) -> String {
         .unwrap()
         .to_string()
 }
+
+/// 同一语言同时运行两个服务器：两者都登记文档，诊断与补全合并两者的结果，悬停在第一个服务器
+/// 没有结果时改问第二个。
+#[test]
+fn lsp_two_servers_merge_results_and_fall_back_in_order() {
+    let (mut app, dir, key, trace) = server_app("lsp-two-servers", false);
+    let quiet = dir.join("quiet.jsonl");
+    let uri = key.args[0].to_string_lossy();
+    let command = |trace: &Path, mode: &str| {
+        let program = key.program.display();
+        format!("\"{program}\" \"{uri}\" \"{}\" {mode}", trace.display())
+    };
+    let commands = vec![command(&quiet, "quiet"), command(&trace, "ok")];
+    app.config.lsp_commands.insert("rust".into(), commands);
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    // 两个服务器各发布两条诊断。
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().lsp_diagnostics(0..2).count() == 4
+    });
+    // 状态栏显示更需要注意的一个（报告了进度的），提示中每个服务器一行。
+    assert_eq!(app.lsp_status().as_deref(), Some("fake-ls · 45%"));
+    assert_eq!(app.lsp_status_tip().unwrap().lines().count(), 2);
+
+    app.jump_to(0, 7, 0);
+    app.show_lsp_completion();
+    wait_for(&mut app, |app| app.preview.markdown.suggest.hits.len() == 3);
+    let labels: Vec<&str> = (app.preview.markdown.suggest.hits.iter())
+        .filter_map(|hit| match hit {
+            Hit::LanguageServer(row) => Some(&*row.label),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(labels, ["main_other", "mainland", "maintain"]);
+
+    app.dismiss_lsp_completion();
+    app.show_lsp_hover();
+    wait_for(&mut app, |app| app.lsp_hover_card().is_some());
+    let hovered = |trace: &Path| methods(trace).iter().any(|m| m == "textDocument/hover");
+    assert!(hovered(&quiet) && hovered(&trace));
+    finish_server_fixture(app, dir);
+}
+
+/// 测试用的 Vue 服务器（`vue-language-server`）与 TypeScript 服务器（`typescript-language-server`）
+/// 共用的脚本：把收到的消息记入程序旁的 `<程序名>.jsonl`。Vue 服务器在打开文档时请求执行
+/// tsserver 命令，TypeScript 服务器以固定的应答体执行命令。
+const VUE_PAIR: &str = r#"#!/bin/sh
+export LC_ALL=C
+trace="${0}.jsonl"
+send() {
+    printf 'Content-Length: %s\r\n\r\n%s' "${#1}" "$1"
+}
+while IFS=' ' read -r header length && IFS= read -r blank; do
+    body=$(/bin/dd bs=1 count="${length%?}" 2>/dev/null)
+    printf '%s\n' "$body" >> "$trace"
+    id=${body#*'"id":'}
+    id=${id%%,*}
+    case "$body" in
+        *'"method":"initialize"'*)
+            send '{"jsonrpc":"2.0","id":0,"result":{"capabilities":{"textDocumentSync":1,"executeCommandProvider":{"commands":[]}}}}'
+            ;;
+        *'"method":"textDocument/didOpen"'*)
+            case "$0" in
+                *vue-language-server) send '{"jsonrpc":"2.0","method":"tsserver/request","params":[7,"_vue:projectInfo",{"file":"App.vue"}]}' ;;
+            esac
+            ;;
+        *'"method":"workspace/executeCommand"'*)
+            send "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"seq\":0,\"body\":{\"configFileName\":\"tsconfig.json\"}}}"
+            ;;
+        *'"method":"shutdown"'*) send '{"jsonrpc":"2.0","id":1,"result":null}' ;;
+        *'"method":"exit"'*) exit 0 ;;
+    esac
+done
+"#;
+
+/// Vue 文档同时使用 Vue 服务器和加载了 Vue 插件的 TypeScript 服务器：后者以插件位置初始化并
+/// 打开 `.vue` 文档，前者的 tsserver 命令经后者执行，应答体以原序号回复。
+#[test]
+fn vue_documents_pair_with_typescript_and_forward_tsserver_requests() {
+    let dir = sample_folder("lsp-vue");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["vue-language-server", "typescript-language-server"] {
+        winc_backend::testing::write_script(&bin.join(name), VUE_PAIR);
+    }
+    let plugin = bin.join("node_modules/@vue/language-server");
+    std::fs::create_dir_all(&plugin).unwrap();
+    std::fs::write(plugin.join("package.json"), "{}").unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        r#"{"dependencies":{"vue":"^3.5.0"}}"#,
+    )
+    .unwrap();
+    let file = dir.join("App.vue");
+    std::fs::write(
+        &file,
+        "<script setup>\nconst item = { title: 1 }\n</script>\n",
+    )
+    .unwrap();
+
+    let mut app = app_with(&file, false);
+    app.config.lsp_enabled = Some(true);
+    app.config.lsp_auto_start = Some(true);
+    app.format.formatter = winc_editor::format::Formatter::with_vars(vec![(
+        std::ffi::OsString::from("PATH"),
+        bin.clone().into_os_string(),
+    )]);
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    let trace = |name: &str| std::fs::read_to_string(bin.join(format!("{name}.jsonl")));
+    wait_for(&mut app, |_| {
+        trace("vue-language-server").is_ok_and(|text| text.contains("tsserver/response"))
+    });
+
+    let vue = trace("vue-language-server").unwrap();
+    assert!(
+        vue.contains(r#""params":[7,{"configFileName":"tsconfig.json"}]"#),
+        "{vue}"
+    );
+    let typescript = trace("typescript-language-server").unwrap();
+    let location = winc_config::Json::String(plugin.display().to_string()).compact();
+    assert!(
+        typescript.contains(&format!(r#""location":{location}"#)),
+        "{typescript}"
+    );
+    assert!(typescript.contains(r#""languageId":"vue""#), "{typescript}");
+    assert!(
+        typescript.contains(r#""arguments":["_vue:projectInfo""#),
+        "{typescript}"
+    );
+    finish_server_fixture(app, dir);
+}
+
+/// 内联提示：按可见范围请求后放入文档并占用显示宽度；点击提示落在提示之前；停在提示上时获取并
+/// 显示说明；双击把提示写进代码；关闭设置时清除。
+#[test]
+fn inlay_hints_take_width_show_tips_and_insert_on_double_click() {
+    let (mut app, dir, key, trace) = server_app("lsp-inlays", false);
+    let uri = key.args[0].to_string_lossy();
+    let program = key.program.display();
+    let command = format!("\"{program}\" \"{uri}\" \"{}\" inlay", trace.display());
+    app.config.lsp_commands.insert("rust".into(), vec![command]);
+    app.config.lsp_auto_start = Some(true);
+    app.forget_lsp_probes();
+    let id = app.editor.active().unwrap().id;
+    app.probe_lsp(id, false);
+    wait_for(&mut app, |app| app.editor.active().unwrap().lsp_attached());
+    idle(&mut app);
+    wait_for(&mut app, |app| {
+        app.editor.active().unwrap().inlays(0..1).next().is_some()
+    });
+    // 「 -> ()」占 6 列，记在 `{` 之前的空格上。
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.inlay_gaps(0).0, [(9, 6)]);
+    paint(&mut app);
+    let chip = app.hits.inlays[0].rect;
+    let (after, _) = app.anchor_point(9).unwrap();
+    assert!(chip.x >= after && chip.right() <= after + 6.0 * app.metrics.cell);
+    let middle = (chip.x + chip.w / 2.0, chip.y + chip.h / 2.0);
+    assert_eq!(app.pos_at(middle.0, middle.1), Some(9));
+
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(middle.0, middle.1);
+    assert!(matches!(app.pointer.hover, crate::app::Hover::Inlay(_)));
+    idle(&mut app);
+    wait_for(&mut app, |app| app.lsp_hover_card().is_some());
+    assert!(methods(&trace).iter().any(|m| m == "inlayHint/resolve"));
+
+    assert!(app.click_lsp_inlay(middle, false, 2));
+    assert!(text(&app).starts_with("fn main() -> () {"));
+
+    app.config.lsp_inlay_hints = Some(false);
+    app.lsp_inlays_changed();
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .inlays(0..usize::MAX)
+            .next()
+            .is_none()
+    );
+    finish_server_fixture(app, dir);
+}

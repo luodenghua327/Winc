@@ -313,41 +313,8 @@ fn add_open_urls(class: &AnyClass, imp: OpenUrls) -> bool {
     }
 }
 
-/// 在应用菜单之后加入包含系统字符面板命令的编辑菜单。
-fn add_edit_menu() {
-    let (Some(edit), Some(item), Some(empty)) = (
-        ns_string(winc_i18n::t!("menu-edit")),
-        character_palette_item(),
-        ns_string(""),
-    ) else {
-        return;
-    };
-    // SAFETY: 调用方在主线程调用。菜单栏由应用持有，初始化的菜单和菜单项由 Retained 持有，
-    // 加入菜单层级后由上一级持有。系统字符面板的动作由 NSApplication 实现。
-    unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let Some(app) = app.as_ref() else {
-            return;
-        };
-        let menu: *mut AnyObject = msg_send![app, mainMenu];
-        let Some(menu) = menu.as_ref() else {
-            return;
-        };
-        let submenu: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenu), alloc];
-        let submenu: Retained<AnyObject> = msg_send![submenu, initWithTitle: &*edit];
-        let heading: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSMenuItem), alloc];
-        let heading: Retained<AnyObject> =
-            msg_send![heading, initWithTitle: &*edit, action: None::<Sel>, keyEquivalent: &*empty];
-        let () = msg_send![&*item, setTarget: app];
-        let () = msg_send![&*submenu, addItem: &*item];
-        let () = msg_send![&*heading, setSubmenu: &*submenu];
-        let count: isize = msg_send![menu, numberOfItems];
-        let () = msg_send![menu, insertItem: &*heading, atIndex: count.min(1)];
-    }
-}
-
-/// 创建绑定到系统字符面板动作的菜单项。
-fn character_palette_item() -> Option<Retained<AnyObject>> {
+/// 创建绑定到系统字符面板动作的菜单项（放在命令菜单「编辑」的末尾）。
+pub(super) fn character_palette_item() -> Option<Retained<AnyObject>> {
     let title = ns_string(winc_i18n::t!("menu-emoji-symbols"))?;
     let key = ns_string(" ")?;
     // SAFETY: 在独立的 NSMenuItem 上调用公开的初始化和修饰键设置方法，字符串在调用期间有效。
@@ -372,7 +339,7 @@ type SettingsHandler = Box<dyn Fn() + Send + Sync>;
 static SETTINGS_HANDLER: OnceLock<SettingsHandler> = OnceLock::new();
 
 /// 在应用菜单（菜单栏上的「Winc」）中添加一项「设置…  ⌘,」，放在「关于」下面，选中时调用 `open`；
-/// 同时把菜单项里的进程名换成应用的显示名（见 [`use_display_name`]）。
+/// 同时把 `winit` 建的各项换成界面语言的标题（见 [`localize_app_menu`]）。
 ///
 /// 必须在事件循环开始之后（`winit` 已建好菜单和应用委托）调用；只有第一次调用生效。菜单项绑定
 /// `⌘,` 后，该按键先被菜单处理，不再作为键盘事件送到窗口，因此只由本函数注册的回调处理。
@@ -380,7 +347,6 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
     if SETTINGS_HANDLER.set(Box::new(open)).is_err() {
         return;
     }
-    add_edit_menu();
 
     /// 实现 `- (void)wincOpenSettings:(id)sender`：菜单项「设置…」的动作。
     extern "C-unwind" fn open_settings(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
@@ -418,7 +384,7 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
         let Some(app_menu) = app_menu.as_ref() else {
             return;
         };
-        use_display_name(app_menu);
+        localize_app_menu(app_menu);
 
         let Some(title) = ns_string(winc_i18n::t!("menu-settings")) else {
             return;
@@ -616,63 +582,59 @@ unsafe fn insert_install_item(app_menu: &AnyObject, target: &AnyObject) -> bool 
     }
 }
 
-/// 把应用菜单 `app_menu` 中以进程名结尾的项（`winit` 建菜单时按进程名写的「About winc」
-/// 「Hide winc」「Quit winc」）改用应用的显示名，与菜单栏上的应用名一致。
-///
-/// 显示名取自 `Info.plist` 的 `CFBundleDisplayName`；不在应用包中运行（例如 `cargo run`）时
-/// 显示名就是进程名，菜单项不变。
+/// 把应用菜单 `app_menu` 中 `winit` 按英文和进程名建的项（「About winc」「Hide Others」「Quit
+/// winc」等）换成界面语言的标题，其中的应用名用显示名（见 [`app_menu_title`]）。
 ///
 /// # Safety
 ///
 /// 只能在主线程调用；`app_menu` 必须是有效的 `NSMenu`。
-unsafe fn use_display_name(app_menu: &AnyObject) {
-    // SAFETY: `NSProcessInfo`、`NSRunningApplication`、`NSMenu`、`NSMenuItem` 是公开 API，由调用方
-    // 保证在主线程调用。取出的字符串和菜单项由 AppKit 持有，判空后在本块内使用；新标题由
+unsafe fn localize_app_menu(app_menu: &AnyObject) {
+    // SAFETY: `NSApplication`、`NSRunningApplication`、`NSMenu`、`NSMenuItem` 是公开 API，由调用方
+    // 保证在主线程调用。取出的字符串、菜单和菜单项由 AppKit 持有，判空后在本块内使用；新标题由
     // `ns_string` 创建并持有到 `setTitle:` 之后，菜单项会复制它。
     unsafe {
-        let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
-        let Some(info) = info.as_ref() else {
+        let running: *mut AnyObject = msg_send![class!(NSRunningApplication), currentApplication];
+        let shared: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let (Some(running), Some(shared)) = (running.as_ref(), shared.as_ref()) else {
             return;
         };
-        let process: *mut AnyObject = msg_send![info, processName];
-        let app: *mut AnyObject = msg_send![class!(NSRunningApplication), currentApplication];
-        let Some(app) = app.as_ref() else {
+        let name: *mut AnyObject = msg_send![running, localizedName];
+        let Some(name) = name.as_ref().and_then(|s| rust_string(s)) else {
             return;
         };
-        let name: *mut AnyObject = msg_send![app, localizedName];
-        let (Some(process), Some(name)) = (
-            process.as_ref().and_then(|s| rust_string(s)),
-            name.as_ref().and_then(|s| rust_string(s)),
-        ) else {
-            return;
-        };
-
+        let services: *mut AnyObject = msg_send![shared, servicesMenu];
         let count: isize = msg_send![app_menu, numberOfItems];
         for index in 0..count {
             let item: *mut AnyObject = msg_send![app_menu, itemAtIndex: index];
             let Some(item) = item.as_ref() else {
                 continue;
             };
-            let title: *mut AnyObject = msg_send![item, title];
-            let renamed = (title.as_ref())
-                .and_then(|t| rust_string(t))
-                .and_then(|t| renamed_title(&t, &process, &name))
-                .and_then(|t| ns_string(&t));
-            if let Some(renamed) = renamed {
-                let () = msg_send![item, setTitle: &*renamed];
+            let submenu: *mut AnyObject = msg_send![item, submenu];
+            let action: Option<Sel> = msg_send![item, action];
+            let title = if !submenu.is_null() && submenu == services {
+                Some(winc_i18n::t!("menu-services").to_owned())
+            } else {
+                action.and_then(|action| app_menu_title(action.name().to_str().ok()?, &name))
+            };
+            if let Some(title) = title.and_then(|t| ns_string(&t)) {
+                let () = msg_send![item, setTitle: &*title];
             }
         }
     }
 }
 
-/// 菜单项标题 `title` 以「空格 + 进程名 `process`」结尾时，返回把进程名换成显示名 `name` 后的
-/// 标题；不以进程名结尾或两个名字相同时返回 `None`。
-fn renamed_title(title: &str, process: &str, name: &str) -> Option<String> {
-    if process == name {
-        return None;
-    }
-    let head = title.strip_suffix(process)?.strip_suffix(' ')?;
-    Some(format!("{head} {name}"))
+/// 返回应用菜单中动作为 `action`（如 `terminate:`）的项在界面语言中的标题，应用名为 `name`；
+/// 不是 `winit` 建的这几项时返回 `None`。
+fn app_menu_title(action: &str, name: &str) -> Option<String> {
+    use winc_i18n::t;
+    Some(match action {
+        "orderFrontStandardAboutPanel:" => t!("menu-about", name = name),
+        "hide:" => t!("menu-hide", name = name),
+        "hideOtherApplications:" => t!("menu-hide-others").to_owned(),
+        "unhideAllApplications:" => t!("menu-show-all").to_owned(),
+        "terminate:" => t!("menu-quit", name = name),
+        _ => return None,
+    })
 }
 
 /// 暂停期间去掉了快捷键的菜单项：菜单项、原来的按键和修饰键。

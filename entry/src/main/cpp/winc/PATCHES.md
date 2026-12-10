@@ -1,7 +1,14 @@
-# winc/ 依赖闭包 vendoring 记录（P1 T005）
+# winc/ 依赖闭包 vendoring 记录（P1 T005；P2 上游同步至 v0.2.719）
 
-本目录是 Winc 上游（`D:\MyApplication\Winc-dev\`，只读）P1 所需 crate 的副本，加 P0 已
-vendor 的三件套（winc-core / winc-emoji / winc-syntax，自 `entry/src/main/cpp/` 平移进来）。
+本目录是 Winc 上游（`D:\MyApplication\Winc-dev\`，只读 git 克隆，checkout 在
+`v0.2.719` = commit `814d888f`）P1 所需 crate 的副本，加 P0 已 vendor 的三件套
+（winc-core / winc-emoji / winc-syntax，自 `entry/src/main/cpp/` 平移进来）。
+
+**基线沿革**：初版 vendor（T005，2026-12-04）自上游 dev 分支 commit `5072ca4a`
+（VERSION = 0.2.441，含 v0.2.441 tag 之后的「窗口置顶」等未发版功能）；P2
+（2026-12-10）重 vendor 至 `v0.2.719`（`814d888f`），全部补丁经三方合并重放
+（base = `5072ca4a`，ours = 初版补丁，theirs = v0.2.719）。**注意基线是 dev 分支
+commit 而非 release tag**——用 tag 做 base 会把 tag→dev 间的上游演进误判为补丁。
 
 ## 来源与结构
 
@@ -157,3 +164,29 @@ LineDelta 格 = 120 逻辑像素），于是每格实际滚动 45 × 120 = 5400 
 | 文件 | 改动 | 原因 |
 | --- | --- | --- |
 | winc-app/src/keymap/presets.rs | 新增 `#[cfg(target_env = "ohos")] const IDEA_OHOS` 附加表（`QuickOpen/Global/ctrl+p`、`TogglePreview/Editor/ctrl+shift+v`，IDEA_LINUX 表之后）；`Preset::bindings()` 在 `out.extend(own)` 后新增 ohos 门控块：`Preset::Idea` 时 `out.extend(rows_bindings(IDEA_OHOS, &[], os))` | 鸿蒙 PC（2in1 物理键盘）补桌面编辑器通行的两处绑定；附加行不参与 COMMON 的 taken 过滤（增强而非抢占）；仅 ohos 目标编译，mac/Windows/Linux 桌面行为零变化；与 COMMON 表 Terminal 上下文的 TerminalPaste `ctrl+shift+v` 无冲突（`When::Terminal` 与 `When::Editor` 上下文互斥） |
+
+## P2 上游同步（2026-12-10）：5072ca4a（0.2.441）→ v0.2.719（814d888f）
+
+上游同步流程：15 个 crate 源码整体替换为 v0.2.719；16 个带补丁源文件与 15 个
+Cargo.toml 以三方合并重放（base = 5072ca4a 的 blob 内容，行尾统一 LF；merge-file
+就地合并，冲突仅 lib.rs `restored_standalone` 与 presets.rs 上游排序改动两处，均已
+按「双方保留/取上游」消解）。ohos.rs 为纯新增文件直接平移。
+
+Cargo.toml 改写按原规则重放，上游版本间变化合并如下：
+
+| crate | 上游 0.2.441→0.2.719 变化 | 处理 |
+| --- | --- | --- |
+| winc-app | `cpui-icons` 0.1→0.1.4；`sha2` 自 windows 目标组移入通用依赖（远端服务进程核对）；windows-sys 加 `Win32_System_Time` feature | 照搬；sha2 为纯 Rust，ohos 一并编译无害 |
+| winc-preview | 新增 `encoding_rs`、`chardetng`（非 UTF-8 文本预览） | 照搬 |
+| winc-syntax | 语法高亮引擎更换：自研 DFA 规则数据 → `limn-hl = "=0.7.0"`；`regex-automata` 改 `hybrid`+`syntax` features；删 `miniz_oxide` | 照搬（无本地补丁，源码随上游整体替换） |
+| 其余 12 个 | 无变化 | 沿用初版改写清单 |
+
+0.2.719 新代码引入的 ohos 不可用引用，按既有 cfg 手术模式门控（新增两条）：
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/app/workspace/session.rs | `focus_window_with` 的 wayland 激活令牌分支（`#[cfg]` 于 `if let Some(window)` 块）与 `activation_token_done` 方法：`all(unix, not(target_os = "macos"))` → 加 `target_env = "ohos"` 排除 | 引用 `crate::wayland`（ohos 上模块已排除）与 `winit::platform::startup_notify::WindowExtStartupNotify`（fork 未开 wayland feature，`request_activation_token` 不存在） |
+| winc-app/src/app/lifecycle/events.rs | `WindowEvent::ActivationTokenDone` 分支同上排除 | 同上；且 fork 的 `WindowEvent` 无该变体 |
+
+预置行为决策（无源码改动）：`focus_window_with` 在 ohos 上直达 `Request::Focus`，
+无激活令牌申请；lib.rs `restored_standalone`（上游新行）与 ohos 启动兜底块共存。

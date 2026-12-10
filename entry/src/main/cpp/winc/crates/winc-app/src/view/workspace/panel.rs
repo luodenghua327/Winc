@@ -13,12 +13,14 @@ use crate::layout::{
 };
 
 mod overflow;
+mod terminal_tips;
 mod tree;
 
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
     draw_result_overflow, draw_result_overflow_closing, result_overflow,
 };
+use terminal_tips::aux_panel_label;
 
 /// 视图切换里的图标比原大小略小（约占 13 逻辑像素，放在 22 逻辑像素的一段里四周留出 4.5）。
 const VIEW_ICON: f32 = 0.93;
@@ -104,19 +106,27 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 分段控件里凸起那一段的底色和细边：浅色配色是白底、淡黑边；深色配色是比底槽 `track` 亮一档的
-/// 灰、淡白边。
+/// 分段控件里凸起那一段的底色和细边：浅色配色是叠了 [`SEGMENT_LIGHT`] 白色的卡片底色、淡黑边；
+/// 深色配色是比底槽 `track` 亮一档的灰、淡白边。
 ///
-/// 都是不透明色，叠在底槽上不会透出下面。
+/// 都是不透明色，叠在底槽上不会透出下面。浅色配色的卡片近白时凸起的一段接近纯白；卡片带颜色
+/// （例如米色）时同样偏向该颜色，不显得突兀。
 pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Color) {
     let white = Color::hex(0xFFFFFF);
     if p.dark {
         let raised = over(track, white.alpha(0.09));
         (raised, over(track, white.alpha(0.14)))
     } else {
-        (white, over(track, Color::hex(0x000000).alpha(0.08)))
+        let raised = over(p.editor_bg, white.alpha(SEGMENT_LIGHT));
+        (raised, over(track, Color::hex(0x000000).alpha(0.08)))
     }
 }
+
+/// 浅色配色中分段控件凸起的一段在卡片底色上叠加的白色不透明度（0 到 1）。
+///
+/// 取自调参：内置浅色配色的卡片叠加后每个通道与纯白相差不超过 6（最暖的 `#F7F4EE` 为
+/// `#FDFCFA`）；米色卡片 `#F2E5BC` 叠加后为 `#FBF7EB`，仍明显亮于底槽。
+const SEGMENT_LIGHT: f32 = 0.7;
 
 /// 在图标按钮 `button` 的右上角、图标外面绘制一个强调色的小圆点，表示有未提交的改动；外面
 /// 一圈按钮底色 `ring`，与按钮底色隔开。
@@ -878,115 +888,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::keymap::Action;
     use crate::layout::with_key;
     match app.pointer.hover {
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::New) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, t!("terminal-new").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Tab(i))
-            if app.terminal_tab_list().is_some() =>
-        {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, app.terminal_hovered_tab(i)?.label().to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::ShellMenu) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, t!("terminal-shell-select").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Find(part)) => {
-            use crate::app::terminal::FindPart;
-            let label = match part {
-                FindPart::Bar => return None,
-                FindPart::Previous => t!("cmd-find-previous"),
-                FindPart::Next => t!("cmd-find-next"),
-                FindPart::Close => t!("workspace-find-close"),
-                FindPart::Case => t!("workspace-find-match-case"),
-                FindPart::Word => t!("workspace-find-whole-word"),
-                FindPart::Regex => t!("workspace-find-use-regex"),
-            };
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Editor) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((
-                rect,
-                with_key(
-                    t!("terminal-move-to-editor"),
-                    Some(Action::MoveTerminalToEditor),
-                ),
-            ))
-        }
-        Hover::TerminalHeader(crate::app::terminal::HeaderHit::Panel) => Some((
-            app.layout.terminal_return,
-            with_key(
-                t!("terminal-move-to-panel"),
-                Some(Action::MoveTerminalToPanel),
-            ),
-        )),
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            let label = if app
-                .terminal
-                .dock(app.terminal.group_dock(app.terminal_group_under_pointer()?))
-                .maximized
-            {
-                t!("terminal-restore-panel")
-            } else {
-                t!("terminal-maximize-panel")
-            };
-            Some((rect, with_key(label, Some(Action::MaximizeTerminal))))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Split) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            let label = t!("cmd-split-terminal");
-            Some((rect, with_key(label, Some(Action::SplitTerminal))))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            let label =
-                if app.dock_right(app.terminal.group_dock(app.terminal_group_under_pointer()?)) {
-                    t!("terminal-dock-bottom")
-                } else {
-                    t!("terminal-dock-right")
-                };
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::SearchDialog) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            let name = t!("workspace-search-tool-open-dialog");
-            Some((rect, with_key(name, Some(Action::OpenSearchDialog))))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
-            let rect = app.terminal_hovered_hit(hit)?;
-            Some((
-                rect,
-                with_key(
-                    t!("terminal-hide-panel"),
-                    (app.terminal.group_dock(app.terminal_group_under_pointer()?)
-                        == crate::app::terminal::Dock::Primary)
-                        .then_some(Action::ToggleTerminalPanel),
-                ),
-            ))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Run(button)) => {
-            use crate::app::terminal::run::RunButton;
-            let rect = app.terminal_hovered_hit(hit)?;
-            let label = match button {
-                RunButton::Menu => t!("terminal-run-select").to_owned(),
-                RunButton::Start if app.run.list.is_empty() => t!("terminal-run-add").to_owned(),
-                RunButton::Start if app.run_config_running() => {
-                    with_key(t!("terminal-run-again"), Some(Action::RunConfiguration))
-                }
-                RunButton::Start => {
-                    with_key(t!("cmd-run-configuration"), Some(Action::RunConfiguration))
-                }
-                RunButton::Stop => with_key(
-                    t!("cmd-stop-configuration"),
-                    Some(Action::StopConfiguration),
-                ),
-            };
-            Some((rect, label))
-        }
+        Hover::TerminalHeader(hit) => terminal_tips::header_tip(app, hit),
         Hover::Status(item @ crate::app::StatusItem::Notices) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             let label = with_key(
@@ -1000,12 +902,16 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::StatusMessage => Some((app.hits.status_message?, app.status_text()?.into_owned())),
         Hover::Status(item @ crate::app::StatusItem::Terminal) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = if app.terminal.primary.open {
-                t!("terminal-hide-panel")
-            } else {
-                t!("terminal-show-panel")
-            };
+            let dock = crate::app::terminal::Dock::Primary;
+            let label = aux_panel_label(app, dock, app.terminal.primary.open);
             Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
+        }
+        Hover::Status(item @ crate::app::StatusItem::OtherTerminal) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            let dock = crate::app::terminal::Dock::Other;
+            let label = aux_panel_label(app, dock, app.terminal.other.open);
+            let action = Some(Action::ToggleOtherTerminalPanel);
+            Some((rect, with_key(label, action)))
         }
         Hover::Status(item @ crate::app::StatusItem::GitPanel) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1245,21 +1151,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             }
             Some((rect, t!("workspace-tip-more-actions").to_owned()))
         }
-        Hover::Merge(target) => {
-            use crate::app::git::merge::MergeTarget;
-            let rect = app.hits.merge.iter().find(|(_, t)| *t == target)?.0;
-            let label = match target {
-                MergeTarget::Previous => with_key(
-                    t!("workspace-tip-previous-conflict"),
-                    Some(Action::PreviousDifference),
-                ),
-                _ => with_key(
-                    t!("workspace-tip-next-conflict"),
-                    Some(Action::NextDifference),
-                ),
-            };
-            Some((rect, label))
-        }
+        Hover::Merge(target) => super::git::merge::tooltip(app, target),
         // 附属工作树：写明是哪个仓库的工作树、在哪里（项目名写的是工作树自己的目录名）。
         Hover::ProjectName => {
             let main = app.git.main_worktree()?;

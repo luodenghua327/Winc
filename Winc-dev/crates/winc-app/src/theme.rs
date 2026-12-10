@@ -478,12 +478,15 @@ impl Palette {
             git_conflict: t.git[3],
             diff_modified: shade(t.git[0], t.card, dark),
             diff_added: shade(t.git[1], t.card, dark),
-            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。
-            diff_deleted: shade(
-                if dark { DELETED_DARK } else { DELETED_LIGHT },
-                t.card,
-                dark,
-            ),
+            // 删除用中性灰，不随主题的 Git 状态色变红：红色留给合并冲突。行号栏标记直接用这种灰：
+            // 灰色没有色相，像彩色标记那样叠淡以后几乎看不出来。
+            diff_deleted: {
+                let gray = if dark { DELETED_DARK } else { DELETED_LIGHT };
+                DiffShade {
+                    mark: gray,
+                    ..shade(gray, t.card, dark)
+                }
+            },
             syntax_text: t.syntax[0],
             syntax_keyword: t.syntax[1],
             syntax_builtin: t.syntax[2],

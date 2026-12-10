@@ -7,7 +7,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::ops::Range;
 
 use winc_core::Lines;
-use winc_lsp::{CodeAction, Diagnostic, Severity};
+use winc_lsp::{Diagnostic, Severity};
 
 use super::actions::ActionGroup;
 use super::features::{Feature, Lane};
@@ -188,8 +188,8 @@ pub(super) struct CardState {
     zone: Cell<Option<Rect>>,
     /// 卡片位置上代码操作的查询依据：文档、版本和字符偏移。
     probe: Option<(DocumentId, u64, usize)>,
-    /// 查询结果：服务器的唤醒标识与按菜单顺序排列的操作；尚未应答时为 `None`。
-    found: Option<(u64, Vec<CodeAction>)>,
+    /// 查询结果：按菜单顺序排列的操作；尚未应答时为 `None`。
+    found: Option<super::actions::Found>,
     /// 各条诊断的排版缓存：0 为指针所指的卡片，1 为跳转后的卡片。
     entries: [RefCell<EntryLayout>; 2],
 }
@@ -255,8 +255,8 @@ impl App {
     /// 光标正好在卡片位置时使用光标处的查询结果，否则使用卡片自己的查询；尚未应答时为假。
     pub(crate) fn lsp_quick_fix_ready(&self, card: &DiagnosticCard) -> bool {
         self.card_actions(card.doc, card.revision, card.at)
-            .is_some_and(|(_, actions)| {
-                actions.iter().any(|action| {
+            .is_some_and(|actions| {
+                actions.iter().any(|(_, action)| {
                     action.disabled.is_none() && ActionGroup::of(action) == ActionGroup::QuickFix
                 })
             })
@@ -268,7 +268,7 @@ impl App {
         doc: DocumentId,
         revision: u64,
         at: usize,
-    ) -> Option<&(u64, Vec<CodeAction>)> {
+    ) -> Option<&super::actions::Found> {
         self.caret_actions_at(doc, revision, at).or_else(|| {
             (self.lsp.card.probe == Some((doc, revision, at)))
                 .then_some(self.lsp.card.found.as_ref())
@@ -305,7 +305,8 @@ impl App {
         self.lsp.card.probe = wanted;
         self.lsp.card.found = None;
         if let Some((_, _, at)) = wanted
-            && !self.request_lsp(Feature::CardActions(at), |doc, caps| {
+            && !self.request_lsp(Feature::CardActions(at), move |doc, caps| {
+                caps.interactive.code_actions.then_some(())?;
                 super::actions::actions_request(doc, caps, at..at)
             })
         {
@@ -316,15 +317,14 @@ impl App {
     /// 保存卡片位置上的代码操作；卡片位置已经改变时丢弃。
     pub(super) fn lsp_card_actions_result(
         &mut self,
-        wake: u64,
         (doc, revision, at): (DocumentId, u64, usize),
-        mut actions: Vec<CodeAction>,
+        mut actions: super::actions::Found,
     ) {
         if self.lsp.card.probe != Some((doc, revision, at)) {
             return;
         }
         super::actions::sort_actions(&mut actions);
-        self.lsp.card.found = Some((wake, actions));
+        self.lsp.card.found = Some(actions);
         self.request_redraw();
     }
 

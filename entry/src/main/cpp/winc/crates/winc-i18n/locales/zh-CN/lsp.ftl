@@ -5,6 +5,7 @@ lsp-idle-name = { $server } · 未启动
 lsp-status-searching = 语言服务器 · 正在查找…
 lsp-status-missing = 语言服务器 · 未找到
 lsp-unavailable-short = 语言服务器 · 不可用
+lsp-ready-more = { $server } +{ $count }
 lsp-starting = { $server } · 正在启动…
 lsp-stopping = { $server } · 正在停止…
 lsp-progress = { $server } · 正在处理…
@@ -16,7 +17,6 @@ lsp-elsewhere-short = { $server } · 另一个窗口
 
 lsp-searching = 正在查找语言服务器…
 lsp-missing = 未找到语言服务器
-lsp-local-only = 语言服务器仅支持本机文件
 lsp-large-file = 语言服务器不支持大文件
 lsp-unavailable = 此文档无法使用语言服务器
 lsp-ready = { $server } · { $errors } 个错误、{ $warnings } 个警告
@@ -51,6 +51,8 @@ lsp-command-relative = 语言服务器命令须为绝对路径或程序名
 lsp-command-invalid = 语言服务器命令无效：{ $error }
 lsp-command-not-found = 未找到语言服务器命令「{ $command }」
 lsp-start-failed = 无法启动语言服务器：{ $error }
+lsp-vue-typescript-missing = Vue 的脚本功能需要「typescript-language-server」，请先安装
+lsp-vue-plugin-missing = 未找到「@vue/typescript-plugin」，请重新安装「@vue/language-server」
 
 ## 设置页中的命令状态。
 

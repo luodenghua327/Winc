@@ -1,4 +1,5 @@
-//! 文档诊断的位置索引，在编辑后批量移动相邻端点，并查询与可见范围相交的诊断。
+//! 文档诊断的位置索引，在编辑后批量移动相邻端点，并查询与可见范围相交的诊断。各服务器的诊断
+//! 合在同一个索引中，按服务器整体替换。
 
 use std::ops::Range;
 
@@ -7,8 +8,8 @@ use winc_lsp::Diagnostic;
 /// 诊断按起点排序。端点各自按位置建索引，同一段端点可以整体移动或合并。
 #[derive(Default)]
 pub(super) struct Diagnostics {
-    /// 按起点排列的诊断及其终点在 `ends` 中的序号。
-    items: Vec<(Diagnostic, usize)>,
+    /// 按起点排列的诊断、其终点在 `ends` 中的序号，以及发布它的服务器。
+    items: Vec<(Diagnostic, usize, u64)>,
     /// 诊断的起点索引，顺序与 `items` 一致。
     starts: Endpoints,
     /// 按终点位置排列的索引。
@@ -20,10 +21,10 @@ pub(super) struct Diagnostics {
 }
 
 impl Diagnostics {
-    /// 接收字符范围和诊断内容，建立起点、终点及区间查询的索引。
-    pub fn new(items: impl Iterator<Item = (Range<usize>, Diagnostic)>) -> Self {
+    /// 接收字符范围、诊断内容和发布它的服务器，建立起点、终点及区间查询的索引。
+    pub fn new(items: impl Iterator<Item = (Range<usize>, Diagnostic, u64)>) -> Self {
         let mut items: Vec<_> = items.collect();
-        items.sort_by_key(|(range, _)| range.start);
+        items.sort_by_key(|(range, ..)| range.start);
         let mut by_end: Vec<_> = (0..items.len()).collect();
         by_end.sort_unstable_by_key(|&index| items[index].0.end);
         let size = items.len().next_power_of_two();
@@ -35,16 +36,38 @@ impl Diagnostics {
             max_end[node] = max_end[2 * node].max(max_end[2 * node + 1]);
         }
         Self {
-            starts: Endpoints::new(items.iter().map(|(range, _)| range.start), size),
+            starts: Endpoints::new(items.iter().map(|(range, ..)| range.start), size),
             ends: Endpoints::new(by_end.iter().map(|&index| items[index].0.end), size),
             items: items
                 .into_iter()
                 .zip(&max_end[size..])
-                .map(|((_, item), &end)| (item, end))
+                .map(|((_, item, server), &end)| (item, end, server))
                 .collect(),
             max_end,
             size,
         }
+    }
+
+    /// 以 `items`（当前文本中的字符范围及诊断）替换服务器 `server` 的诊断，其他服务器的诊断按
+    /// 当前位置保留。返回诊断是否有变化。
+    ///
+    /// 重建整个索引，耗时与诊断总数成正比；只在服务器发布诊断时调用。
+    pub fn replace(&mut self, server: u64, items: Vec<(Range<usize>, Diagnostic)>) -> bool {
+        if items.is_empty() && !self.items.iter().any(|(.., from)| *from == server) {
+            return false;
+        }
+        let Self {
+            items: old,
+            starts,
+            ends,
+            ..
+        } = std::mem::take(self);
+        let kept = (old.into_iter().enumerate())
+            .filter(|(_, (.., from))| *from != server)
+            .map(|(index, (item, rank, from))| (starts.at(index)..ends.at(rank), item, from));
+        let added = items.into_iter().map(|(range, item)| (range, item, server));
+        *self = Self::new(kept.chain(added));
+        true
     }
 
     /// 根据替换范围和插入的字符数移动两组端点。修改不改变端点的排列次序。
@@ -80,7 +103,7 @@ impl Diagnostics {
                 return None;
             }
             next = index + 1;
-            let (item, rank) = &self.items[index];
+            let (item, rank, _) = &self.items[index];
             Some((self.starts.at(index)..self.ends.at(*rank), item))
         })
     }

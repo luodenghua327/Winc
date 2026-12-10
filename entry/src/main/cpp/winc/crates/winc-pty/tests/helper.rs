@@ -122,9 +122,52 @@ fn the_banner_comes_before_the_output() {
         size: SIZE,
         integration: None,
         banner: b"> command\r\n".to_vec(),
+        replay: Vec::new(),
+        record: None,
     });
     c.until_exit_showing(|t| t.contains("output"));
     assert!(c.text().starts_with("> command\noutput"), "{}", c.text());
+}
+
+/// 上次的输出写在程序输出之前；最近的输出按 `Record` 写进新建时给的文件，或者删掉。
+#[test]
+fn the_replay_comes_first_and_the_recent_output_is_recorded() {
+    let dir = std::env::temp_dir().join(format!("winc-pty-record-{}", std::process::id()));
+    let file = dir.join("1");
+    let mut c = Client::start();
+    c.send(ToHelper::Spawn {
+        tab: 1,
+        program: Some(b"/bin/sh".to_vec()),
+        args: vec![b"-c".to_vec(), b"echo output".to_vec()],
+        login: false,
+        cwd: b"/".to_vec(),
+        env: vec![(b"PATH".to_vec(), b"/usr/bin:/bin".to_vec())],
+        scrollback: 100,
+        size: SIZE,
+        integration: None,
+        banner: Vec::new(),
+        replay: b"earlier\r\n".to_vec(),
+        record: Some(file.as_os_str().as_encoded_bytes().to_vec()),
+    });
+    c.until_exit_showing(|t| t.contains("output"));
+    assert!(c.text().starts_with("earlier\noutput"), "{}", c.text());
+    // 消息按顺序处理：之后的历史请求有了回答，文件已经写好或删掉。
+    let mut record = |save| {
+        c.send(ToHelper::Record { tab: 1, save });
+        c.send(ToHelper::History {
+            tab: 1,
+            id: 1,
+            start: 0,
+            end: 1,
+        });
+        c.until(|_, m| matches!(m, FromHelper::History { .. }));
+        std::fs::read(&file).ok()
+    };
+    let saved = record(true);
+    let removed = record(false);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(saved.as_deref(), Some(&b"earlier\r\noutput\r\n"[..]));
+    assert_eq!(removed, None);
 }
 
 /// 带命令边界标记的 `banner`（运行配置的命令行）开始一个命令块；程序退出后辅助进程写入结束标记，
@@ -143,6 +186,8 @@ fn a_marked_banner_starts_a_block_that_ends_with_the_exit_code() {
         size: SIZE,
         integration: None,
         banner: b"\x1b]133;A\x07\x1b]133;B\x07> command\r\n\x1b]133;C\x07".to_vec(),
+        replay: Vec::new(),
+        record: None,
     });
     let message = c.until(|_, m| {
         matches!(m, FromHelper::Blocks { blocks, .. } if blocks.iter().any(|b| b.exit.is_some()))

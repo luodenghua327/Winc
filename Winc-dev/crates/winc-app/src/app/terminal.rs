@@ -18,6 +18,7 @@ mod keys;
 pub(crate) mod link;
 pub(crate) mod local_paste;
 mod locate;
+pub(crate) mod output;
 mod pointer;
 pub(crate) mod python;
 mod remote_open;
@@ -59,7 +60,7 @@ pub(crate) use link::TermLink;
 pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) use tab::Point;
-pub(crate) use tab::{SETTLE, TabEnd, TermSplit, TermTab, ViewRow};
+pub(crate) use tab::{SETTLE, TabEnd, TabMark, TermSplit, TermTab, ViewRow};
 #[cfg(all(test, unix))]
 pub(crate) use tab::{Selection, Unit};
 
@@ -137,13 +138,15 @@ pub(crate) enum HeaderHit {
     Hide,
     /// 「+」右边选 shell 的按钮。
     ShellMenu,
-    /// 「搜索」标签（在文件中查找的结果）。
-    SearchTab,
-    /// 「搜索」标签的关闭按钮。
-    SearchClose,
+    /// 辅助标签：大纲或结果标签（见 [`crate::app::AuxTab`]）。
+    AuxTab(crate::app::AuxTab),
+    /// 辅助标签的关闭按钮：大纲放回文件树下方，结果标签关掉。
+    AuxClose(crate::app::AuxTab),
     /// 显示「搜索」标签时的「在对话框中打开」。
     SearchDialog,
-    /// 把面板挪到编辑区右边，或者挪回下面。
+    /// 显示大纲标签时的「全部展开」「全部折叠」。
+    OutlineFold,
+    /// 把面板挪到编辑区右边，或者挪回下面；显示辅助标签时把辅助标签整体移到另一个面板。
     Position,
     /// 最大化面板，或者还原（⌘⇧↩）。
     Maximize,
@@ -225,6 +228,9 @@ pub(crate) struct TerminalPanel {
     want_names: Vec<String>,
     /// `want` 里各标签的 shell，和 `want` 一一对应；`None` 或数量不足的部分用默认 shell。
     pub want_shells: Vec<Option<String>>,
+    /// `want` 里各标签上次保存最近输出的文件名（恢复现场时），和 `want` 一一对应：建标签时先
+    /// 写回其中的输出，沿用文件名；空的或数量不足的部分新起一个。
+    want_outputs: Vec<String>,
     /// 本机可选的 shell（[`shells`]），检测完成前为空。
     pub shells: Vec<shells::ShellChoice>,
     /// 是否已经开始检测本机的 shell。
@@ -298,7 +304,7 @@ impl TerminalPanel {
         for at in 0..self.group_count() {
             (self.editor_at(at), self.group_shown(at)).hash(&mut hasher);
             for tab in self.group_tabs(at) {
-                tab.unseen.hash(&mut hasher);
+                tab.group_mark().hash(&mut hasher);
                 if self.group_shown(at) || self.editor_at(at).is_some() {
                     (tab.id, tab.label(), tab.ended).hash(&mut hasher);
                 }
@@ -547,7 +553,7 @@ impl App {
 
     /// 打开面板、焦点放进去；还没有标签时开一个。
     fn open_terminal_panel(&mut self) {
-        self.search_dialog.in_panel = false;
+        self.hide_aux_tab(Dock::Primary);
         let group = self.ensure_terminal_panel_group();
         self.blur_terminal_tab();
         self.rotate_terminal_group(group);
@@ -567,21 +573,26 @@ impl App {
         self.start_terminal();
     }
 
-    /// 换目录或关闭目录时关掉所有终端标签，挂断其中的 shell，不确认、不收起面板。
+    /// 换目录或关闭目录时关掉所有终端标签，挂断其中的 shell，不确认、不收起面板；最近的输出
+    /// 先保存下来，重新打开目录时恢复。
     ///
     /// 调用方须先确认运行中的程序（[`Self::confirm_terminal_quit`]），并把标签记入原目录的
     /// 现场。
     pub(super) fn close_all_terminal_tabs(&mut self) {
         let t = &mut self.terminal;
         let documents: Vec<_> = t.groups.iter().filter_map(|group| group.editor).collect();
-        let ids: Vec<u16> = (t.all_tabs().flat_map(TermTab::panes))
-            .map(|tab| tab.id)
+        let all: Vec<(u16, bool)> = (t.all_tabs().flat_map(TermTab::panes))
+            .map(|tab| (tab.id, tab.output.is_some()))
             .collect();
         if let Some(client) = &t.client {
-            for &tab in &ids {
+            for &(tab, saved) in &all {
+                if saved {
+                    client.send(&ToHelper::Record { tab, save: true });
+                }
                 client.send(&ToHelper::Close { tab });
             }
         }
+        let ids: Vec<u16> = all.into_iter().map(|(id, _)| id).collect();
         t.tabs.clear();
         t.groups.clear();
         t.group_at = 0;
@@ -592,6 +603,7 @@ impl App {
         t.want.clear();
         t.want_names.clear();
         t.want_shells.clear();
+        t.want_outputs.clear();
         t.want_into.clear();
         t.want_editor.clear();
         t.want_active = None;
@@ -758,7 +770,9 @@ impl App {
             let dock = self.terminal.group_dock(self.terminal.group_at);
             self.reveal_terminal_dock(dock);
             self.set_dock_open(dock, true);
-            self.search_dialog.in_panel = false;
+            if self.aux_tab_group(self.terminal.group_at) {
+                self.hide_aux_tab(dock);
+            }
             if self.terminal.height <= 0.0 {
                 self.terminal.height = DEFAULT_HEIGHT;
             }
@@ -794,7 +808,21 @@ impl App {
         }
     }
 
-    /// 关掉一个标签和它拆分出的各个终端（标签上的 ×、标签的菜单）。
+    /// 关掉标签栏中的第 `index` 个标签（标签上的 ×、中键、标签的菜单）。
+    ///
+    /// 横向标签栏中拆分过的标签只关掉它正显示的终端（标签上写的是这个终端的名字），其余终端
+    /// 留在标签里；竖向列表中拆分出的终端各占一行，标签那一行关掉整个标签。
+    pub(in crate::app) fn close_terminal_tab_shown(&mut self, index: usize) {
+        let front = (self.terminal.tabs.get(index))
+            .filter(|tab| tab.pane_count() > 1 && self.terminal_tab_list().is_none())
+            .map(TermTab::pane_at);
+        match front {
+            Some(at) => self.close_terminal_pane_at(index, at),
+            None => self.close_terminal_tab(index),
+        }
+    }
+
+    /// 关掉一个标签和它拆分出的各个终端。
     ///
     /// 里面还有程序在运行时先确认（`terminal.confirmClose`）。
     pub(super) fn close_terminal_tab(&mut self, index: usize) {
@@ -867,10 +895,18 @@ impl App {
             self.animate_terminal_close(index);
         }
         let t = &mut self.terminal;
+        let saved = t.by_id(id).is_some_and(|tab| tab.output.is_some());
         let Some((index, gone)) = t.remove_terminal(id) else {
             return;
         };
         if let Some(client) = &t.client {
+            // 用户关掉的终端以后不再恢复，保存的输出一并删掉。
+            if saved {
+                client.send(&ToHelper::Record {
+                    tab: id,
+                    save: false,
+                });
+            }
             client.send(&ToHelper::Close { tab: id });
         }
         // 最后一个关掉了（也没有等着建的）：辅助进程自己会退出，连接马上放掉（关掉它的
@@ -945,7 +981,7 @@ impl App {
                 self.blur_terminal_tab();
             }
             self.terminal.active = index;
-            self.terminal.tabs[index].unseen = None;
+            self.terminal.tabs[index].mark_seen();
             self.terminal_activated();
             self.request_redraw();
         }
@@ -995,7 +1031,7 @@ impl App {
         if t.group_shown(t.group_at)
             && let Some(tab) = t.tabs.get_mut(t.active)
         {
-            tab.unseen = None;
+            tab.mark_seen();
         }
     }
 

@@ -422,3 +422,54 @@ fn the_text_cursor_leaves_diff_scrollbars_and_folds() {
     assert_eq!(cursor(&mut app, bar), CursorIcon::Default);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 并排时「»」在左侧行号外、改动勾选框在右侧行号外，各自让出外侧的折叠箭头；行勾选框贴着
+/// 连接带。没有按钮的比较只留折叠箭头的宽度。
+#[test]
+fn split_buttons_sit_outside_the_line_numbers() {
+    use crate::app::diff::DIFF_GUTTER_PAD;
+    use winc_editor::diff_view::{DiffSide, DiffView, LEFT, RIGHT};
+    let Some((mut app, root)) = git_app("git-diff-split-buttons", true) else {
+        return;
+    };
+    let file = root.join("src/main.rs");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(
+        &file,
+        text.replace("let value_5 = 5;", "let value_5 = 500;"),
+    )
+    .unwrap();
+    app.git_refresh();
+    app.git_preview_changes(&file);
+    paint(&mut app);
+    let parts = app.diff_parts(app.editor.active().unwrap().diff.as_deref().unwrap());
+    let [left, right] = parts.panes;
+    let hit = |target: DiffTarget| {
+        (app.hits.diff.iter())
+            .find(|(_, t)| *t == target)
+            .map(|(r, _)| *r)
+            .unwrap_or_else(|| panic!("{target:?}"))
+    };
+    let revert = hit(DiffTarget::Revert(0));
+    assert!(revert.x >= left.text.right() + DIFF_GUTTER_PAD && revert.right() <= left.gutter.x);
+    let include = hit(DiffTarget::Include(0));
+    assert!(include.x >= right.gutter.right() && include.right() <= right.text.x - DIFF_GUTTER_PAD);
+    let hunk = &app.editor.active().unwrap().diff.as_deref().unwrap().hunks[0];
+    let (old, new) = (hunk.old.start, hunk.new.start);
+    assert_eq!(
+        hit(DiffTarget::IncludeLine(LEFT, old)).right(),
+        parts.ribbon.x
+    );
+    assert_eq!(
+        hit(DiffTarget::IncludeLine(RIGHT, new)).x,
+        parts.ribbon.right()
+    );
+
+    // 只读的差异（如历史版本）没有按钮，行号外侧只留折叠箭头。
+    let side = |text: &str| DiffSide::new("", text, None, winc_syntax::detect("a.txt"));
+    let view = DiffView::new(side("a\n"), side("b\n"));
+    let parts = crate::app::diff::diff_parts(app.layout.editor, &view, app.metrics.cell, None);
+    let [left, right] = parts.panes;
+    assert_eq!(left.gutter.x - left.text.right(), DIFF_GUTTER_PAD);
+    assert_eq!(right.text.x - right.gutter.right(), DIFF_GUTTER_PAD);
+}

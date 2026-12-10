@@ -142,6 +142,8 @@ impl App {
             ClearRecent => self.ask_clear_recent(),
             OpenRecentFile => self.open_recent_files(),
             Save => self.save_active(),
+            SaveWithoutFormatting => self.save_active_as_is(),
+            SaveAll => self.save_all(),
             SaveAs => {
                 if let Some(id) = self
                     .editor
@@ -292,6 +294,7 @@ impl App {
             MarkdownQuote => self.markdown_paragraph(Kind::Quote),
             MarkdownOrderedList => self.markdown_paragraph(Kind::Ordered),
             MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
+            MarkdownToggleTask => self.markdown_toggle_task(),
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
@@ -425,6 +428,10 @@ impl App {
                 self.focus = Focus::LogFilter;
                 self.git.log.filter.select_all();
                 self.request_redraw();
+            }
+            // 文件树中 `⌘F` 是文件树的过滤框。
+            Find if matches!(self.focus, Focus::Tree | Focus::TreeFilter) => {
+                self.open_tree_filter()
             }
             Find => self.open_search(false),
             Replace => self.open_search(true),
@@ -787,7 +794,7 @@ impl App {
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
         match action {
-            Action::Save | Action::SaveAs
+            Action::Save | Action::SaveWithoutFormatting | Action::SaveAs
                 if self.editor.active().is_some_and(|doc| doc.terminal) =>
             {
                 return false;
@@ -835,6 +842,13 @@ impl App {
             Action::GitRewordCommit if !self.log_focused() => return false,
             // 日志中的 F2 只编辑提交说明，不重命名符号。
             Action::LspRename if self.log_focused() => return false,
+            // 差异里没有语言服务器的问题：同一个键（Eclipse 方案的「下一处标注」）转到下一处改动。
+            Action::LspNextProblem | Action::LspPreviousProblem
+                if self.combined_active()
+                    || self.editor.active().is_some_and(|d| d.diff.is_some()) =>
+            {
+                return false;
+            }
             // 语言服务器作用于编辑区文档的命令在 Git 面板中不可用，同一个键交给面板处理。
             Action::LspNextProblem
             | Action::LspPreviousProblem
@@ -939,7 +953,12 @@ impl App {
             }
             _ => {}
         }
-        match action.module() {
+        self.module_enabled(action.module())
+    }
+
+    /// 模块 `module` 是否开着；不属于任何模块（`None`）时总是开着。
+    pub(in crate::app) fn module_enabled(&self, module: Option<crate::keymap::Module>) -> bool {
+        match module {
             Some(crate::keymap::Module::Git) => self.git_enabled(),
             Some(crate::keymap::Module::Terminal) => self.terminal_enabled(),
             Some(crate::keymap::Module::Remote) => self.remote_enabled(),

@@ -232,6 +232,8 @@ fn find_walks_matches_across_files() {
     app.git_refresh();
     assert!(app.run_action(Action::GitShowAllChanges));
     paint(&mut app);
+    // 焦点在编辑区：文件树有焦点时 ⌘F 是文件树的过滤框。
+    app.focus = Focus::Editor;
     assert!(app.run_action(Action::Find));
     assert!(app.bars.find.open);
     app.bars.find.input.set_text("line_30 ");

@@ -199,7 +199,8 @@ fn a_shell_that_exits_cleanly_closes_its_tab() {
     assert_eq!(app.terminal.tabs[0].id, second);
 }
 
-/// 拆分过的终端标签：各终端并排，点哪个哪个到前台，关掉前台的由相邻的补上，现场里各记成一个标签。
+/// 拆分过的终端标签：各终端并排，点哪个哪个到前台，关掉前台的由相邻的补上（`⌘W` 和标签上的
+/// × 相同），现场里各记成一个标签。
 #[test]
 fn a_split_terminal_tab_shows_its_terminals_side_by_side() {
     let dir = sample_folder("terminal-split");
@@ -260,11 +261,17 @@ fn a_split_terminal_tab_shows_its_terminals_side_by_side() {
     let tab = app.terminal.tab().unwrap();
     assert_eq!((tab.id, tab.pane_count()), (first, 1));
 
-    // 标签上的 × 关掉标签里的全部终端。
+    // 标签上的 × 只关掉标签正显示的终端，另一个留在标签里。
     let (mut all, at) = app.terminal.take_group(0);
     all.push(TermTab::new(98, size));
     app.terminal.put_group(0, all, at);
-    app.close_terminal_tab(0);
-    assert!(app.terminal.tabs.is_empty());
+    paint(&mut app);
+    let close = (app.hits.terminal.iter())
+        .find(|(_, hit)| *hit == HeaderHit::Close(0))
+        .unwrap()
+        .0;
+    click(&mut app, (close.x + close.w / 2.0, close.y + close.h / 2.0));
+    let tab = app.terminal.tab().unwrap();
+    assert_eq!((tab.id, tab.pane_count()), (98, 1));
     let _ = std::fs::remove_dir_all(&dir);
 }

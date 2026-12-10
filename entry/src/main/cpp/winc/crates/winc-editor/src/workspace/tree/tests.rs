@@ -402,6 +402,47 @@ fn rows_are_found_by_walking_down_the_tree() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// 按名字过滤：留下匹配的行和它们的上级目录，各行的上级与子孙范围随之调整，选中项跟着路径；
+/// 收起的目录不展开查找。清空后恢复原样。
+#[test]
+fn the_filter_keeps_matching_rows_and_their_folders() {
+    let root = crate::test_util::scratch("ws-filter");
+    fs::create_dir_all(root.join("src/deep")).unwrap();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    fs::create_dir_all(root.join("closed")).unwrap();
+    for file in [
+        "src/deep/Main.rs",
+        "src/a.txt",
+        "docs/main.md",
+        "closed/main.rs",
+    ] {
+        fs::write(root.join(file), "").unwrap();
+    }
+    let mut ws = Workspace::open(&root).unwrap();
+    ws.set_compact(false);
+    let root = ws.root.clone();
+    ws.reveal(&root.join("src/deep/Main.rs"));
+    ws.reveal(&root.join("docs/main.md"));
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    ws.set_filter("MAIN");
+    assert_eq!(names(&ws), ["docs", "main.md", "src", "deep", "Main.rs"]);
+    let rows = ws.rows();
+    assert_eq!(
+        (rows[4].parent, rows[3].parent, rows[2].end),
+        (Some(3), Some(2), 5)
+    );
+    assert_eq!(ws.selected_entry().unwrap().path, root.join("docs/main.md"));
+    ws.set_filter("");
+    assert_eq!(
+        names(&ws),
+        [
+            "closed", "docs", "main.md", "src", "deep", "Main.rs", "a.txt"
+        ]
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// 返回各行显示的名字和缩进层级。
 fn labels(ws: &Workspace) -> Vec<(String, usize)> {
     ws.rows()
@@ -874,6 +915,7 @@ fn sort_entries_orders_folders_first_by_name_or_modified_with_name_tie_breaker()
         kind,
         symlink: false,
         modified: secs.map(|secs| Stamp { secs, nanos: 0 }),
+        size: None,
     };
 
     let sample = vec![
@@ -1033,6 +1075,40 @@ fn workspace_switches_between_name_and_modified_sort_orders_and_refreshes_on_wri
             "gamma.txt",
         ]
     );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 显示详情时由后台读出文件的修改时间和大小（目录没有大小），文件改动后重读跟着更新；元数据
+/// 已经读出时，改按修改时间排序不必再重读。
+#[test]
+fn details_are_read_in_the_background_and_follow_changes() {
+    let root = crate::test_util::scratch("ws-details");
+    fs::create_dir_all(root.join("dir")).unwrap();
+    fs::write(root.join("a.txt"), "abc").unwrap();
+    let mut ws = Workspace::open(&root).unwrap();
+    let root = ws.root.clone();
+    let entry = |ws: &Workspace, name: &str| {
+        let row = ws.rows().iter().find(|e| e.name == name).unwrap();
+        (row.size, row.modified.is_some())
+    };
+    assert_eq!(entry(&ws, "a.txt"), (None, false));
+
+    assert!(ws.set_details(true));
+    let listing = ws.scan(None).run();
+    assert!(ws.apply_scan(listing));
+    assert_eq!(entry(&ws, "a.txt"), (Some(3), true));
+    assert_eq!(entry(&ws, "dir"), (None, true));
+
+    // 只有大小变了（修改时间设回原样）也要更新。
+    let file = root.join("a.txt");
+    let before = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(&file, "abcdef").unwrap();
+    let opened = fs::File::options().write(true).open(&file).unwrap();
+    opened.set_modified(before).unwrap();
+    assert!(ws.refresh_paths(std::slice::from_ref(&file)));
+    assert_eq!(entry(&ws, "a.txt"), (Some(6), true));
+    assert!(!ws.set_sort_order(TreeSortOrder::Modified));
 
     let _ = fs::remove_dir_all(&root);
 }

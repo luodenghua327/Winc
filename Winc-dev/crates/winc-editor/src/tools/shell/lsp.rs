@@ -11,6 +11,10 @@ use std::time::Duration;
 use winc_i18n::t;
 use winc_lsp::Server;
 
+mod place;
+
+pub use place::{LspPlace, lsp_local_path, lsp_native_path, lsp_path, lsp_uri};
+
 use super::process::{self, Cancel};
 use super::{Shell, is_executable, names_a_path};
 
@@ -90,8 +94,8 @@ fn split_command(configured: &str) -> std::io::Result<(String, Vec<String>)> {
 impl Shell {
     /// 在后台准备语言服务器的命令，使用格式化工具的命令语法和登录环境。
     ///
-    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找。指定的命令须是绝对路径或 `PATH` 中的
-    /// 程序名：相对路径会解析到各个项目自带的可执行文件。
+    /// 未指定命令时，按语言的内置顺序在 `PATH` 中查找参与自动选择的服务器。指定的命令须是绝对
+    /// 路径或 `PATH` 中的程序名：相对路径会解析到各个项目自带的可执行文件。
     ///
     /// # Errors
     ///
@@ -145,12 +149,13 @@ impl Shell {
         }
     }
 
-    /// 解析 `language` 的服务器命令：`configured` 为配置的命令，`None` 时按内置顺序查找。
+    /// 解析 `language` 的服务器命令：`configured` 为配置的命令，`None` 时按内置顺序查找参与自动
+    /// 选择的服务器。
     ///
     /// 会在 `PATH` 中查找程序，应在后台线程调用。
     fn resolve_lsp(&self, language: &str, configured: Option<&str>) -> std::io::Result<Resolved> {
         let Some(configured) = configured else {
-            return (winc_lsp::servers_for(language))
+            return (winc_lsp::auto_servers(language))
                 .find_map(|server| {
                     let program = self.find(server.name)?;
                     let args = server.args.iter().map(|&arg| arg.to_owned()).collect();

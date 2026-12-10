@@ -58,6 +58,11 @@ impl App {
                 }
             }
             MenuTarget::LogCommit(oid) => self.run_log_commit_command(command, &oid, true),
+            MenuTarget::LogCommits(oids) => {
+                if command == MenuCommand::LogSquashCommits {
+                    self.start_squash_commits(oids);
+                }
+            }
             MenuTarget::HistoryCommit(oid) => self.run_log_commit_command(command, &oid, false),
             MenuTarget::LogFile(i, path) => self.run_log_file_command(command, i, path),
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
@@ -169,6 +174,16 @@ impl App {
                     self.run_terminal_command(command, block);
                 }
             }
+            MenuTarget::AuxTab(tab) => match command {
+                MenuCommand::MoveAuxTabs(right) => self.move_aux_tab(tab, right),
+                MenuCommand::MoveOutline(position) => self.set_outline_position(position),
+                _ => {}
+            },
+            MenuTarget::OutlineHeader => {
+                if let MenuCommand::MoveOutline(position) = command {
+                    self.set_outline_position(position);
+                }
+            }
             MenuTarget::TerminalTab(id) => {
                 let Some(index) = self.activate_terminal_menu_target(id) else {
                     return;
@@ -188,7 +203,7 @@ impl App {
                         self.move_terminal_to_other_dock();
                     }
                     MenuCommand::MoveTerminalToEditor => self.move_terminal_to_editor(),
-                    MenuCommand::CloseTerminal => self.close_terminal_tab(index),
+                    MenuCommand::CloseTerminal => self.close_terminal_tab_shown(index),
                     MenuCommand::CloseOtherTerminals => self.close_other_terminal_tabs(id),
                     _ => {}
                 }
@@ -241,6 +256,7 @@ impl App {
                     }
                 }
                 MenuCommand::NewWindow => self.new_window(None),
+                MenuCommand::MoreRecent => self.open_recent_folders(),
                 MenuCommand::OpenFolder => self.choose_folder_to_open(),
                 MenuCommand::AddFolder => self.ask_add_folder(),
                 MenuCommand::RenameGroup => self.ask_rename_group(),
@@ -438,13 +454,13 @@ impl App {
                 self.request_redraw();
             }
             MenuTarget::SplitPreviewPosition => {
-                if let MenuCommand::SplitPreviewPosition(left) = command {
-                    self.set_split_preview_position(left);
+                if let MenuCommand::SplitPreviewPosition(position) = command {
+                    self.set_split_preview_position(position);
                 }
             }
             MenuTarget::OutlinePosition => {
-                if let MenuCommand::OutlinePosition(right) = command {
-                    self.set_outline_position(right);
+                if let MenuCommand::OutlinePosition(position) = command {
+                    self.set_outline_position(position);
                 }
             }
             MenuTarget::TextWidth => {
@@ -516,7 +532,7 @@ impl App {
             MenuTarget::Tool(task, id) => {
                 self.settings_choose_tool(tool_setting(task, id), command)
             }
-            MenuTarget::LspServer(id) => self.settings_choose_lsp(id, command),
+            MenuTarget::LspServer(id, slot) => self.settings_choose_lsp(id, slot, command),
             MenuTarget::AddLspLanguage => {
                 if let MenuCommand::Language(i) = command
                     && let Some(&language) = winc_syntax::languages().get(i)
@@ -805,6 +821,7 @@ impl App {
         }
         match command {
             MenuCommand::ToggleBlame => self.toggle_blame(),
+            MenuCommand::MergeBlame(part) => self.toggle_merge_blame(part),
             MenuCommand::GitAction(action) => {
                 self.run_action(action);
             }
@@ -895,6 +912,8 @@ impl App {
         }
 
         match command {
+            MenuCommand::CompareWithActive => self.compare_with_active(id),
+            MenuCommand::CompareWithTab(i) => self.compare_with_tab(i, id),
             MenuCommand::FileHistory => {
                 if let Some(path) = path {
                     self.git_file_history(&path);
@@ -1185,6 +1204,7 @@ impl App {
             error: None,
             rename: Some((path.to_path_buf(), expanded)),
             contents: None,
+            save: None,
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();

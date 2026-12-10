@@ -244,6 +244,9 @@ fn winc_themes_are_comfortable_and_readable() {
             "{id} accent fill"
         );
         assert!(contrast(p.text, p.selection) >= 4.5, "{id} selection");
+        // 删除的标记是没有色相的小三角，按非文字图形的标准不低于 3:1。
+        let deleted = ratio(p.diff_deleted.mark);
+        assert!(deleted >= 3.0, "{id} deleted mark: {deleted:.2}");
         let syntax = [
             p.syntax_keyword,
             p.syntax_builtin,

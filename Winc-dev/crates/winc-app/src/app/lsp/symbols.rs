@@ -69,7 +69,7 @@ impl App {
 
     /// 按需请求符号。在同一版本上只发一次。
     pub(in crate::app) fn ask_lsp_symbols(&mut self) {
-        if !self.lsp_caps().is_some_and(|caps| caps.interactive.symbols) {
+        if !self.lsp_any(|caps| caps.interactive.symbols) {
             return;
         }
         let Some(doc) = self.editor.active() else {
@@ -85,8 +85,8 @@ impl App {
         {
             return;
         }
-        if self.request_lsp(Feature::Symbols, |_, _| {
-            Some(Request::Interactive(InteractiveRequest::Symbols))
+        if self.request_lsp(Feature::Symbols, |_, caps| {
+            (caps.interactive.symbols).then_some(Request::Interactive(InteractiveRequest::Symbols))
         }) {
             self.lsp
                 .symbols
@@ -126,7 +126,7 @@ impl App {
         let Some(rope) = self
             .editor
             .document(id)
-            .filter(|doc| doc.revision == revision)
+            .filter(|doc| doc.revision == revision && doc.lsp_attached())
             .and_then(|doc| doc.text().rope())
         else {
             return;
@@ -211,6 +211,8 @@ impl App {
 }
 
 /// 将层级符号转为公共大纲和列表使用的结构。
+///
+/// 服务器给出的位置可能已经过时：名称所在的行超出当前文本的符号连同下级一起略去。
 fn collect(
     entry: &mut Entry,
     rope: &Rope,
@@ -221,6 +223,10 @@ fn collect(
 ) {
     for item in items {
         let line = item.selection.start.line;
+        // 行号超出文本时 `offset` 取文末，不能据此判断位置是否有效。
+        if line >= rope.len_lines() {
+            continue;
+        }
         let Some(offset) = encoding.offset(rope, item.selection.start) else {
             continue;
         };
@@ -259,4 +265,36 @@ fn collect(
             Some(&item.name),
         );
     }
+}
+
+/// 回归：位置超出当前文本的符号（服务器的结果已经过时）略去，其余照常收下，不因行号越界而
+/// 崩溃。
+#[cfg(test)]
+#[test]
+fn symbols_beyond_the_text_are_skipped() {
+    use winc_lsp::{Position, Range};
+    let at = |line| Range {
+        start: Position { line, character: 3 },
+        end: Position { line, character: 8 },
+    };
+    let symbol = |name: &str, line| DocumentSymbol {
+        name: name.to_owned(),
+        kind: 12,
+        range: at(line),
+        selection: at(line),
+        children: Vec::new(),
+    };
+    let rope = Rope::from_str(
+        "fn alpha() {}
+",
+    );
+    let mut entry = Entry {
+        revision: 0,
+        symbols: Vec::new(),
+        blocks: Vec::new(),
+    };
+    let items = vec![symbol("alpha", 0), symbol("stale", 39)];
+    collect(&mut entry, &rope, PositionEncoding::Utf16, items, 0, None);
+    let names: Vec<&str> = entry.symbols.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["alpha"]);
 }

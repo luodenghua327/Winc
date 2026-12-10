@@ -7,8 +7,8 @@ use winc_vim::{Code, Mode, Named, notation};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
+use crate::app::Focus;
 use crate::app::vim::CaretShape;
-use crate::app::{Focus, PromptKind};
 use crate::keymap::Action;
 
 mod commands;
@@ -351,66 +351,50 @@ fn line(app: &App) -> usize {
     doc.text().line_of(doc.selection.head)
 }
 
-#[test]
-fn searching_uses_the_prompt_previews_the_match_and_keeps_a_history() {
-    let (mut app, dir) = vim_app("vim-search", "one two\nthree two\nfour\n");
-    keys(&mut app, "/");
-    assert_eq!(app.focus, Focus::Prompt);
-    assert_eq!(
-        app.bars.prompt_kind,
-        PromptKind::VimSearch { forward: true }
-    );
-    assert_eq!(app.vim_mode(), None);
+/// 在由 `keys`（`/`、`?`、`d/` 等）打开的查找条中输入 `query` 并回车，交给 Vim 查找。
+fn find(app: &mut App, keys_typed: &str, query: &str) {
+    keys(app, keys_typed);
+    app.edit_field(|field| field.insert(query));
+    assert!(app.vim_find_key(&Key::Named(NamedKey::Enter), false));
+}
 
-    // 输入过程中光标即时移到第一处匹配，匹配被高亮；回车之后停在该处。
+/// `/`、`?` 打开查找条，输入时由查找条显示匹配；回车之后按 Vim 的规则跳转，`n` `N`、操作符
+/// 照常；`Esc` 放弃，光标回到原处；`g/` 打开全局搜索。
+#[test]
+fn searching_uses_the_find_bar_and_keeps_vim_rules() {
+    let (mut app, dir) = vim_app("vim-search", "one two\nthree two\nfour a/b\n");
+    keys(&mut app, "/");
+    assert_eq!(app.focus, Focus::Search);
+    assert!(app.bars.find.open);
     app.edit_field(|field| field.insert("two"));
     paint(&mut app);
-    assert_eq!(head(&app), 4);
-    assert!(app.vim_highlights());
-    app.submit_prompt();
+    assert_eq!(app.bars.search.total_matches(), 2);
+    assert!(app.vim_find_key(&Key::Named(NamedKey::Enter), false));
+    assert!(!app.bars.find.open);
     assert_eq!((app.focus, head(&app)), (Focus::Editor, 4));
     keys(&mut app, "n");
     assert_eq!(head(&app), 14);
     keys(&mut app, "N");
     assert_eq!(head(&app), 4);
 
-    // 再次打开时可以翻出上一次的模式；放弃输入时光标回到原处，高亮取消。
     keys(&mut app, "?");
-    assert_eq!(
-        app.bars.prompt_kind,
-        PromptKind::VimSearch { forward: false }
-    );
-    assert!(app.vim_prompt_key(&Key::Named(NamedKey::ArrowUp), ""));
-    assert_eq!(app.bars.goto_input.as_ref().unwrap().text(), "two");
-    paint(&mut app);
-    assert_eq!(head(&app), 14);
-    app.close_prompt();
-    app.focus = Focus::Editor;
-    app.vim_prompt_cancel();
-    assert_eq!(head(&app), 4);
-    assert!(!app.vim_highlights());
+    app.edit_field(|field| field.insert("one"));
+    assert!(app.vim_find_key(&Key::Named(NamedKey::Escape), false));
+    assert_eq!((app.bars.find.open, head(&app)), (false, 4));
 
-    // 查找可以作为操作符的范围；找不到与无法转换的模式只提示。
-    keys(&mut app, "d/");
-    app.edit_field(|field| field.insert("four"));
-    app.submit_prompt();
-    assert_eq!(text(&app), "one \nfour\n");
-    for (pattern, message) in [
-        ("zzz", "未找到模式"),
-        ("a\\%Vb", "模式的第 2 个字符处有无法识别的写法"),
-    ] {
-        keys(&mut app, "/");
-        app.edit_field(|field| field.insert(pattern));
-        app.submit_prompt();
-        assert_eq!(app.status.message.as_deref(), Some(message), "{pattern}");
-    }
-    assert_eq!(text(&app), "one \nfour\n");
+    // 查找内容按字面交给 Vim，分隔符也是；查找可以作为操作符的范围，找不到时只提示。
+    find(&mut app, "/", "/b");
+    assert_eq!(head(&app), 24);
+    find(&mut app, "gg/", "zzz");
+    assert_eq!(app.status.message.as_deref(), Some("未找到模式"));
+    find(&mut app, "d/", "four");
+    assert_eq!(text(&app), "four a/b\n");
 
-    // 查找条打开之后以查找条的内容为准。
-    keys(&mut app, "0*");
-    assert!(app.vim_highlights());
-    app.open_search(false);
-    assert!(!app.vim_highlights());
+    keys(&mut app, "g/");
+    assert!(matches!(
+        app.focus,
+        Focus::SearchDialog | Focus::GlobalQuery
+    ));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -840,14 +824,9 @@ fn vim_config_applies_at_startup_without_toggling() {
     assert_eq!(app.clipboard.copied.as_deref(), Some("three\n"));
 
     // `vim.ignoreCase` 与 `vim.smartCase` 在冷启动后直接生效。
-    keys(&mut app, "/");
-    app.edit_field(|field| field.insert("two"));
-    app.submit_prompt();
+    find(&mut app, "/", "two");
     assert_eq!(line(&app), 2);
-
-    keys(&mut app, "gg/");
-    app.edit_field(|field| field.insert("ONE"));
-    app.submit_prompt();
+    find(&mut app, "gg/", "ONE");
     assert_eq!(line(&app), 3);
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -940,5 +919,22 @@ fn lists_move_with_vim_keys_and_the_focus_follows_window_commands() {
     app.focus = Focus::Tree;
     assert!(!app.vim_list_key(&key("j"), "j"));
     assert!(!app.vim_takes_keys(&["⌃R".to_owned()]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 跳到搜索结果的匹配、定义处的名字时，Vim 的普通模式中光标停在起点，不进入可视模式；插入模式
+/// 中照常选中目标。
+#[test]
+fn jumping_to_a_target_keeps_normal_mode() {
+    let (mut app, dir) = vim_app("vim-jump", "alpha beta\ngamma beta\n");
+    let selection = |app: &App| app.editor.active().unwrap().selection;
+    app.go_to(1, 6, 4);
+    app.vim_sync();
+    assert_eq!(selection(&app), Selection::point(17));
+    assert_eq!(app.vim_mode(), Some(Mode::Normal));
+
+    keys(&mut app, "i");
+    app.go_to(0, 6, 4);
+    assert_eq!(selection(&app), Selection::new(6, 10));
     let _ = std::fs::remove_dir_all(&dir);
 }

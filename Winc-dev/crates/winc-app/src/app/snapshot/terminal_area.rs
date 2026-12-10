@@ -133,6 +133,33 @@ fn terminal_editor_move_keeps_output_scrollback_and_split_layout() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// 新窗口里打开目录时标签在后台读取，窗口建好时不抢先恢复终端：编辑区里的终端只有一个标签。
+#[test]
+fn reopening_a_project_restores_one_editor_terminal_tab() {
+    let (mut previous, dir, _) = terminal_app("terminal-editor-project-restore");
+    let root = previous.editor.root().unwrap().to_path_buf();
+    previous.move_terminal_to_editor();
+    previous.remember_session();
+    let session = previous.state.session_for(&root).unwrap();
+
+    let mut next = blank_app(false);
+    next.config.terminal_enabled = Some(true);
+    next.state = previous.state.clone();
+    next.editor.open_folder(&root).unwrap();
+    next.disk.restoring = Some(root.clone());
+    next.restore_terminal_for_window();
+    let prepared = crate::app::prepare_restore(Some(&root), Some(session), None);
+    *next.disk.prepared.lock().unwrap() = vec![(root, Some(session.clone()), prepared)];
+    next.poll_prepared_tabs();
+
+    let terminals: Vec<_> = (next.editor.tabs().iter())
+        .filter(|doc| doc.terminal)
+        .map(|doc| doc.id)
+        .collect();
+    assert_eq!(terminals, [next.terminal.editor_document().unwrap()]);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn terminal_editor_drag_reorders_splits_and_returns_to_the_dock() {
     let (mut app, dir, file) = terminal_app("terminal-editor-drag");

@@ -62,6 +62,39 @@ fn a_folder_rolls_back_the_files_under_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 放弃已勾选的更改：整个勾上的文件回滚，只勾上一处改动的文件只放弃这一处，没有勾上的文件不动。
+#[test]
+fn discarding_the_checked_changes_keeps_the_unchecked_ones() {
+    let dir = search_folder("git-discard-checked");
+    if !long_repo(&dir) {
+        return;
+    }
+    winc_backend::fs::write(dir.join("src/config.rs"), "\n").unwrap();
+    let Some((mut app, root)) = open_git_app(&dir, false) else {
+        return;
+    };
+    let file = root.join("src/main.rs");
+    app.git_preview_changes(&file);
+    paint(&mut app);
+    // 勾掉第二处改动（删掉 `value_50`），只放弃第一处（`value_5` 的修改）。
+    app.press_diff(DiffTarget::Include(1));
+
+    choose_in_branch_menu(&mut app, MenuCommand::CommitDiscardChecked);
+    git_wait(&mut app, |app| !app.git.commit.busy);
+
+    assert_eq!(
+        git_output(&root, &["status", "--porcelain"]),
+        " M src/main.rs\n?? src/new.rs"
+    );
+    let disk = std::fs::read_to_string(&file).unwrap();
+    assert!(disk.contains("let value_5 = 5;\n") && !disk.contains("value_50"));
+    // 留下的只有勾掉的那处改动：文件不再勾上。
+    let status = app.git.status.clone().unwrap();
+    let entry = status.entries.iter().find(|e| e.path == file).unwrap();
+    assert_eq!(app.git.commit.file_state(entry), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// 其他仓库的行：按钮作用于该仓库，当前仓库不变。选中其中的文件后按 `⌫` 回滚该文件，打开文件、
 /// 回滚整组同样不切换仓库。
 #[test]

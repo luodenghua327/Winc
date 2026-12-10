@@ -712,6 +712,50 @@ fn a_group_is_one_undo_unit_whatever_the_kinds_and_intervals() {
     assert_eq!(history.undo_bytes, history.undo[0].bytes);
 }
 
+/// 整体替换在分组中也是独立的撤销单元，占用计入撤销栈；撤销、重做都报告它的版本号，有了新的
+/// 修改、不能再重做或超过撤销栈的上限之后不再保留。
+#[test]
+fn a_replacement_stays_its_own_undo_unit() {
+    let mut rope = Rope::from_str("abc");
+    let mut history = History::default();
+    history.begin_group();
+    replaced(&mut history, &mut rope, 3, 0, "d", EditKind::Other);
+    let bytes = history.undo_bytes;
+    history.push(Transaction::replaced(
+        Selection::new(0, 4),
+        Selection::point(0),
+        100,
+    ));
+    assert_eq!(history.undo_bytes, bytes + 100);
+    let version = history.version();
+    replaced(&mut history, &mut rope, 0, 0, "x", EditKind::Other);
+    history.end_group();
+    assert_eq!(history.undo.len(), 3);
+
+    assert_eq!(history.undo(&mut rope).unwrap().replaced, None);
+    let restored = history.undo(&mut rope).unwrap();
+    assert_eq!(
+        (restored.replaced, restored.selection),
+        (Some(version), Selection::new(0, 4))
+    );
+    assert_eq!(history.redo(&mut rope).unwrap().replaced, Some(version));
+    assert!(history.holds(version));
+    history.undo(&mut rope).unwrap();
+    replaced(&mut history, &mut rope, 0, 0, "y", EditKind::Other);
+    assert!(!history.holds(version));
+
+    // 计入撤销栈的上限：超过时与其他事务一样从最早的丢弃。
+    history.push(Transaction::replaced(
+        Selection::point(0),
+        Selection::point(0),
+        100,
+    ));
+    let version = history.version();
+    replaced(&mut history, &mut rope, 0, 0, "z", EditKind::Other);
+    history.trim(50);
+    assert!(!history.holds(version));
+}
+
 #[test]
 fn a_group_does_not_merge_with_typing_around_it() {
     let mut rope = Rope::new();

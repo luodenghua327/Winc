@@ -51,22 +51,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let w = if l == 0 { w.max(popup.min_width) } else { w };
         // 宽高不超过窗口减去两侧的边距；窗口比两侧边距还小时为 0。
         let w = w.min(window.w - 2.0 * MARGIN).max(0.0);
-        let h = content.min(window.h - 2.0 * MARGIN).max(0.0);
+        let mut h = content.min(window.h - 2.0 * MARGIN).max(0.0);
         let (x, y) = if l == 0 {
             let mut y = popup.at.1;
-            let fits = |y: f32| y >= window.y + MARGIN && y + h <= window.bottom() - MARGIN;
-            // 打勾的那一行对准弹出的位置。下方放不下而上方放得下时向上展开，菜单下沿对准弹出的
-            // 位置：从状态栏弹出的菜单不遮挡状态栏。
+            // 附在一行上：放在这一行下方，放不下时放在上方；两边都放不下时放在空间较大的一边，
+            // 高度限在这一边内，其余的滚动。从状态栏弹出的菜单因此不遮挡状态栏。
             if let Some((top, bottom)) = popup.line {
-                let up = edge_above(top) - h;
-                y = edge_below(bottom);
-                if !fits(y) && fits(up) {
-                    y = up;
+                let below = (window.bottom() - MARGIN - edge_below(bottom)).max(0.0);
+                let above = (edge_above(top) - window.y - MARGIN).max(0.0);
+                if content <= below || content > above && below >= above {
+                    h = h.min(below);
+                    y = edge_below(bottom);
+                } else {
+                    h = h.min(above);
+                    y = edge_above(top) - h;
                 }
-            } else if popup.at_checked
-                && let Some(offset) = checked_offset(&popup.levels[0].rows)
-            {
-                y -= offset;
             } else if y + h > window.bottom() - MARGIN && y - h >= window.y + MARGIN {
                 y -= h;
             }
@@ -208,21 +207,6 @@ fn row_height(row: &PopupRow) -> f32 {
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => ROW,
     }
-}
-
-/// 打勾的那一行的中线离菜单顶边的距离；没有打勾的行时为 `None`。
-fn checked_offset(rows: &[PopupRow]) -> Option<f32> {
-    let mut top = POPUP_PAD;
-    for row in rows {
-        if matches!(
-            row,
-            PopupRow::Item { checked: true, .. } | PopupRow::Entry { checked: true, .. }
-        ) {
-            return Some(top + row_height(row) / 2.0);
-        }
-        top += row_height(row);
-    }
-    None
 }
 
 /// 返回第 `i` 行（在 `rect`）的首行或末行文字所在的行和字体：`last` 为真时取末行（带小字的

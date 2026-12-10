@@ -411,3 +411,29 @@ fn a_document_change_mid_drag_cancels_the_drag() {
     assert_eq!(doc_text(&app), "丁甲\n\n乙\n\n丙\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 正文窄于列表项浮层的最小宽度时悬停列表项不崩溃；终端最大化、编辑区零宽时预览不排版，
+/// 也不再接收鼠标。
+#[test]
+fn list_items_survive_a_narrow_or_hidden_preview() {
+    let (mut app, dir) = drag_doc("md-list-narrow", "- 甲\n- 乙\n");
+    app.panels.sidebar.visible = false;
+    app.panels.sidebar.motion = None;
+    app.frame.renderer = Some(offscreen(&app, (150.0, 400.0), SCALE));
+    app.relayout();
+    paint(&mut app);
+    assert!(app.preview.markdown.layout.as_ref().unwrap().width() < 64.0);
+    hover_element(&mut app, Element::Item { block: 0, item: 0 });
+
+    app.frame.renderer = Some(offscreen(&app, SIZE, SCALE));
+    app.relayout();
+    paint(&mut app);
+    hover_element(&mut app, Element::Item { block: 0, item: 0 });
+    app.config.terminal_enabled = Some(true);
+    app.run_action(crate::keymap::Action::MaximizeTerminal);
+    app.terminal.primary.grow = None;
+    paint(&mut app);
+    assert_eq!(app.layout.editor.w, 0.0);
+    assert_eq!(app.preview.markdown.area, Rect::default());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -111,3 +111,62 @@ fn document_highlights_follow_the_capability_and_keep_ranges() {
         Some(InteractiveResponse::Highlights(ranges)) if ranges.is_empty()
     ));
 }
+
+/// 内联提示按服务器声明启用；字符串标签与分段标签都可解码，类别、间隔、说明、修改与位置
+/// 保留，带 `data` 的提示保留原文供获取详情，空标签的提示略过。
+#[test]
+fn inlay_hints_decode_labels_kinds_and_resolve_data() {
+    let caps = Value::parse(r#"{"inlayHintProvider":{"resolveProvider":true}}"#).unwrap();
+    let provider = |name: &str| caps.field(name).is_some();
+    assert_eq!(options(caps, provider).inlay_hints, Some(true));
+    let caps = Value::parse(r#"{"inlayHintProvider":true}"#).unwrap();
+    assert_eq!(
+        options(caps, |name| caps.field(name).is_some()).inlay_hints,
+        Some(false)
+    );
+
+    let value = Value::parse(concat!(
+        r#"[{"position":{"line":0,"character":5},"label":": i32","kind":1,"paddingLeft":true,"#,
+        r#""textEdits":[{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":5}},"newText":": i32"}]},"#,
+        r#"{"position":{"line":1,"character":4},"label":[{"value":"count"},{"value":":","tooltip":"name"},"#,
+        r#"{"value":"Vec","location":{"uri":"file:///v.rs","range":{"start":{"line":3,"character":0},"end":{"line":3,"character":3}}}}],"#,
+        r#""kind":2,"paddingRight":true,"tooltip":{"kind":"markdown","value":"**doc**"},"data":7},"#,
+        r#"{"position":{"line":2,"character":0},"label":""}]"#,
+    ))
+    .unwrap();
+    let Some(InteractiveResponse::InlayHints(hints)) =
+        interactive_response(value, InteractiveKind::InlayHints)
+    else {
+        panic!("expected inlay hints");
+    };
+    assert_eq!(hints.len(), 2);
+    let (ty, param) = (&hints[0], &hints[1]);
+    assert_eq!(
+        (ty.text(), ty.kind, ty.padding_left),
+        (": i32".into(), Some(InlayKind::Type), true)
+    );
+    assert_eq!(ty.text_edits[0].new_text, ": i32");
+    assert!(!ty.resolvable());
+    assert_eq!(param.text(), "count:Vec");
+    assert_eq!(
+        (param.kind, param.padding_right),
+        (Some(InlayKind::Parameter), true)
+    );
+    assert_eq!(
+        param.label[1].tooltip.as_ref().map(|t| t.value.as_str()),
+        Some("name")
+    );
+    assert_eq!(
+        param.label[2].location.as_ref().map(|l| l.uri.as_str()),
+        Some("file:///v.rs")
+    );
+    assert_eq!(
+        param.tooltip.as_ref().map(|t| t.value.as_str()),
+        Some("**doc**")
+    );
+    assert!(param.resolvable());
+    assert!(matches!(
+        interactive_response(Value::parse("null").unwrap(), InteractiveKind::InlayHints),
+        Some(InteractiveResponse::InlayHints(hints)) if hints.is_empty()
+    ));
+}

@@ -334,6 +334,8 @@ pub struct CommitActions {
     /// 菜单在日志中弹出；否则在提交历史中弹出，没有比较、转到等依赖日志的项，
     /// 改为第一项「在日志中显示」。
     pub in_log: bool,
+    /// 远程仓库有网页：可以在浏览器中打开这个提交、复制它的网页链接。
+    pub web: bool,
 }
 
 /// 日志或提交历史里一个提交的右键菜单（见 [`CommitActions::in_log`]），分组和顺序：复制与拣选；
@@ -367,6 +369,11 @@ pub fn log_commit_menu(
         Item(LogCopyShortOid, true),
         Item(LogCopyMessage, true),
         Item(LogCopyPatch, true),
+    ]);
+    if actions.web {
+        menu.extend([Item(LogOpenInBrowser, true), Item(LogCopyWebLink, true)]);
+    }
+    menu.extend([
         Item(LogCherryPick, enabled && foreign),
         Separator,
         Item(LogCheckout, enabled),
@@ -719,8 +726,9 @@ pub fn diff_menu(right: bool, on_hunk: bool, blame: bool) -> Vec<MenuEntry> {
     menu
 }
 
-/// 返回项目名菜单的菜单项：最近的目录（不含当前目录；按住 `⌥` 时是「在新窗口中打开」），之后是「新
-/// 建窗口」「打开目录…」「关闭目录」；有 WSL 发行版时另有「打开 WSL 目录」子菜单。
+/// 返回项目名菜单的菜单项：最近的目录（不含当前目录；按住 `⌥` 时是「在新窗口中打开」），未列全
+/// 时末尾是「更多…」，之后是「新建窗口」「打开目录…」「关闭目录」；有 WSL 发行版时另有「打开
+/// WSL 目录」子菜单。
 ///
 /// `recent`、`current` 为最近列表的长度和当前目录的位置，`opened` 表示是否已打开目录。`hosts` 为
 /// `ssh` 配置中的主机数，远程模块关闭时为 `None`；有主机时「连接到 SSH 主机」是按主机列出的子
@@ -735,7 +743,8 @@ pub fn project_menu(
 ) -> Vec<MenuEntry> {
     use MenuEntry::{Alternate, Item, Separator, Submenu};
 
-    let mut menu: Vec<MenuEntry> = (0..recent)
+    let listed = recent.min(winc_config::RECENT_IN_MENU);
+    let mut menu: Vec<MenuEntry> = (0..listed)
         .filter(|&i| Some(i) != current)
         .flat_map(|i| {
             [
@@ -744,6 +753,9 @@ pub fn project_menu(
             ]
         })
         .collect();
+    if recent > listed {
+        menu.push(Item(MenuCommand::MoreRecent, true));
+    }
     if !menu.is_empty() {
         menu.push(Separator);
     }
@@ -812,6 +824,14 @@ pub(in crate::app) fn tool_setting(task: Task, id: &'static str) -> Setting {
         Task::Fix => Setting::FixCommand(id),
     }
 }
+
+/// 系统菜单在第一项上方留出的空白（逻辑像素）。
+///
+/// 弹出位置是第一项的左上角，因此菜单外框比内容高出此值。5 为 macOS 26 上的实测值。
+const MENU_TOP_PADDING: f32 = 5.0;
+
+/// 按钮下方弹出的菜单与按钮的间距（逻辑像素，取自调参），所有按钮菜单（包括「⋯」）共用。
+const MENU_GAP: f32 = 4.0;
 
 /// 返回在按钮下方弹出菜单时传给系统的位置：菜单外框的上沿与按钮相距 [`MENU_GAP`]，左边与按钮对齐。
 pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
@@ -1093,5 +1113,60 @@ pub fn move_group_command(right: bool) -> MenuCommand {
     match right {
         true => MenuCommand::MoveTerminalDown,
         false => MenuCommand::MoveTerminalRight,
+    }
+}
+
+/// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MenuEntry {
+    /// 一条命令，布尔值表示是否可用。
+    Item(MenuCommand, bool),
+    /// 按住 `⌥` 时代替前一项显示的命令（系统菜单的备选项），布尔值表示是否可用。
+    Alternate(MenuCommand, bool),
+    /// 分隔线。
+    Separator,
+    /// 子菜单，参数为标题和子项。
+    Submenu(String, Vec<MenuEntry>),
+}
+
+impl MenuEntry {
+    /// 菜单 `entries` 里第 `tag` 个命令：按显示顺序从 1 起数，子菜单里的也数进去，分隔线和子
+    /// 菜单的标题不算；0 和超出的编号是「没有」。
+    ///
+    /// 系统菜单上每一项的编号（`NSMenuItem` 的 tag）就是该序号（`App::prepare_menu` 按同样
+    /// 的顺序编）。选中以后按弹出时记下的这份菜单（[`ContextMenu`]）找回命令，编号只在这一个
+    /// 菜单里有意义。
+    pub fn command_at(entries: &[MenuEntry], tag: isize) -> Option<MenuCommand> {
+        fn walk(entries: &[MenuEntry], seen: &mut isize, tag: isize) -> Option<MenuCommand> {
+            for entry in entries {
+                match entry {
+                    MenuEntry::Item(command, _) | MenuEntry::Alternate(command, _) => {
+                        *seen += 1;
+                        if *seen == tag {
+                            return Some(*command);
+                        }
+                    }
+                    MenuEntry::Submenu(_, items) => {
+                        if let Some(command) = walk(items, seen, tag) {
+                            return Some(command);
+                        }
+                    }
+                    MenuEntry::Separator => {}
+                }
+            }
+            None
+        }
+        walk(entries, &mut 0, tag)
+    }
+
+    /// `entries`（含子菜单）中是否包含可用的 `command`。
+    pub(super) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
+        entries.iter().any(|entry| match entry {
+            MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
+                *c == command && *enabled
+            }
+            MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
+            MenuEntry::Separator => false,
+        })
     }
 }

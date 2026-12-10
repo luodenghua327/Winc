@@ -22,7 +22,9 @@ mod tree;
 use arrive::LOG_SEEK_LIMIT;
 pub(in crate::app) use arrive::SeekGoal;
 use file_diff::local_diff;
-pub(in crate::app) use file_diff::{commit_diff, commit_diffs, revision_text, worktree_text};
+pub(in crate::app) use file_diff::{
+    Prepared, commit_diff, commit_diffs, prepare_log_file, revision_text, worktree_text,
+};
 pub(crate) use frame::LogFrame;
 pub(crate) use tree::FILES_TITLE;
 
@@ -99,6 +101,10 @@ pub enum LogTarget {
     Child(usize),
     /// 详情中的提交号，点击时复制完整的提交号。
     CopyOid,
+    /// 分支比较中另一方的名称，点击时换一个。
+    CompareTarget,
+    /// 分支比较中的「交换两方」。
+    CompareSwap,
     /// 列表标题栏右端的「刷新」。
     Refresh,
     /// 列表标题栏的提交筛选输入框。
@@ -302,19 +308,24 @@ enum Loaded {
         /// 文件在 `source.files` 中的下标。
         file: usize,
         title: String,
-        view: Result<Box<DiffView>, String>,
+        view: Result<Prepared, String>,
     },
 }
 
 /// 从日志打开的差异所属的提交或比较。
 #[derive(PartialEq, Eq)]
-struct LogDiffSource {
+pub(in crate::app) struct LogDiffSource {
     /// 所在仓库的根目录。
     root: PathBuf,
     /// 旧的一侧的提交；根提交没有父提交，为 `None`。
     old: Option<String>,
     /// 新的一侧的提交。
     new: String,
+    /// 是否为恰有两个父提交的合并提交。
+    ///
+    /// 两个父提交都改过的文件打开成三栏审阅，其余文件仍是两栏差异。第二个父提交在后台按
+    /// `{提交}^2` 解析：按路径筛选的日志里列表上的父提交是改写过的。
+    merge: bool,
     /// 标题中显示的版本：提交号，或「旧…新」两个提交号。
     version: String,
     /// 提交说明的第一行；比较两个版本时为空。
@@ -869,6 +880,7 @@ impl App {
         let (oid, parent) = (commit.oid.clone(), commit.parents.first().cloned());
         self.git.log.file = None;
         view.selected = Some(row);
+        view.anchor = None;
         // 已选中的文字属于上一个提交的详情，因此清除。
         self.git.log.text_sel = None;
         let same = view.details.as_ref().is_some_and(|d| d.oid == oid);
@@ -975,11 +987,16 @@ impl App {
             LogTarget::Row(row) | LogTarget::Avatar(row) => {
                 self.cancel_log_seek();
                 self.focus = self.log_focus();
-                // `⌘` 点击另一个提交时，比较选中的提交与被点击的提交。
+                // `⌘` 点击另一个提交时，比较选中的提交与被点击的提交；`Shift` 点击时选中两者之间
+                // 的一段提交。
                 let selected = self.log_doc().and_then(|d| d.log.as_deref()?.selected);
                 match selected {
                     Some(at) if self.command_held() && at != row => {
                         self.compare_log_rows(at, row);
+                    }
+                    Some(_) if self.pointer.modifiers.shift_key() => {
+                        self.clear_log_compare();
+                        self.extend_log_selection(row);
                     }
                     _ => {
                         self.clear_log_compare();
@@ -1014,6 +1031,8 @@ impl App {
                 }
             }
             LogTarget::Child(i) => self.press_log_child(i),
+            LogTarget::CompareTarget => self.open_compare_target_picker(),
+            LogTarget::CompareSwap => self.swap_compared_branches(),
             LogTarget::CopyOid => {
                 let oid = self
                     .log_doc()
@@ -1126,6 +1145,7 @@ impl App {
                     root: root.clone(),
                     old: Some(compare.from.clone()),
                     new: compare.to.clone(),
+                    merge: false,
                     version: format!("{}…{}", short(&compare.from), short(&compare.to)),
                     subject: String::new(),
                     detail: String::new(),
@@ -1135,10 +1155,12 @@ impl App {
             let commit = view.commits.get(view.selected?)?;
             // 和详情里的文件同一个对照版本（按路径筛选时是真正的父提交）。
             let details = view.details.as_ref().filter(|d| d.oid == commit.oid)?;
+            // 恰有两个父提交的合并：两个父提交都改过的文件打开成三栏审阅。
             Some(LogDiffSource {
                 root: root.clone(),
                 old: details.base.clone(),
                 new: commit.oid.clone(),
+                merge: commit.parents.len() == 2,
                 version: short(&commit.oid).to_owned(),
                 subject: commit.subject.clone(),
                 detail: format!("{} · {}", commit.author, commit.local),
@@ -1162,14 +1184,7 @@ impl App {
         let sender = self.git.log.results.0.clone();
         self.spawn_git(UserEvent::GitLog, move |tool| {
             let view = match tool {
-                Ok(git) => commit_diff(
-                    &git,
-                    &source.root,
-                    source.old.as_deref(),
-                    &source.new,
-                    &source.files[i],
-                )
-                .map(Box::new),
+                Ok(git) => prepare_log_file(&git, &source, &source.files[i]),
                 Err(e) => Err(unusable(&e)),
             };
             let _ = sender.send(Loaded::Diff {

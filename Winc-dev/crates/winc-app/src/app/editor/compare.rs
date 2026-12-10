@@ -71,7 +71,7 @@ impl Default for Comparing {
 
 /// 文档 `doc` 是否有可以比较的文字：已读取的文本，不是图片、表格工作簿、差异、日志、阅读或
 /// 终端标签。
-fn comparable(doc: &Document) -> bool {
+pub(in crate::app) fn comparable(doc: &Document) -> bool {
     let workbook = doc.table.is_some() && doc.preview_kind() != Some(PreviewKind::Table);
     doc.holds_file_text()
         && doc.picture.is_none()

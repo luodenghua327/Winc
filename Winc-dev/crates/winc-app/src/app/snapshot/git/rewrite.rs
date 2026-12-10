@@ -1,6 +1,7 @@
 //! 日志里提交菜单上改写历史的操作的测试：编辑提交说明、删除提交、撤销提交、推送此前所有提交。
 
-use crate::app::git::form::FormKind;
+use crate::app::git::form::{FormKind, PushSource};
+use crate::app::git::rebase::RebaseMode;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::layout::DialogPart;
 
@@ -21,7 +22,7 @@ fn commit_menu(app: &mut App, oid: &str) -> Vec<(MenuCommand, bool)> {
 fn reword_text(app: &App) -> String {
     let dialog = app.overlays.form_dialog.as_ref().unwrap();
     match &dialog.kind {
-        FormKind::Rebase(form) => assert!(form.reword),
+        FormKind::Rebase(form) => assert_eq!(form.mode, RebaseMode::Reword),
         _ => panic!("应当是编辑提交说明的对话框"),
     }
     dialog.name.text().to_owned()
@@ -166,7 +167,7 @@ fn pushing_up_to_a_commit_leaves_later_commits_local() {
     let FormKind::Transfer(form) = &dialog.kind else {
         panic!("应当是推送对话框");
     };
-    assert_eq!(form.upto.as_deref(), Some(c.as_str()));
+    assert_eq!(form.source, PushSource::Commit(c.clone()));
     assert_eq!(form.subjects, ["c", "b"]);
     assert_eq!(form.total, 2);
     app.submit_form_dialog();
@@ -298,4 +299,65 @@ fn squash_into_keeps_both_messages() {
         String::from_utf8_lossy(&message.stdout).trim_end(),
         "c\n\n补充说明"
     );
+}
+
+/// 按住 `Shift` 选中连续的几个提交，压缩成一个：说明预填它们的说明（从早到晚），编辑后变基，
+/// 之后的提交保留；不连续的提交不压缩；`⌘` 点击比较两个提交时不再选中一段。
+#[test]
+fn squashing_selected_commits_folds_them_into_one() {
+    use crate::app::git::log::LogTarget;
+    let Some((mut app, dir)) = four_commits("rewrite-squash-range") else {
+        return;
+    };
+    app.run_action(Action::GitShowLog);
+    paint(&mut app);
+    let row = |app: &App, subject: &str| {
+        let view = app.editor.active().unwrap().log.as_deref().unwrap();
+        view.commits
+            .iter()
+            .position(|c| c.subject == subject)
+            .unwrap()
+    };
+    app.press_log(LogTarget::Row(row(&app, "c")));
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    app.press_log(LogTarget::Row(row(&app, "b")));
+    app.pointer.modifiers = ModifiersState::empty();
+    let oids = vec![rev(&dir, "HEAD~1"), rev(&dir, "HEAD~2")];
+    let at = app
+        .hits
+        .log
+        .iter()
+        .find(|(_, t)| *t == LogTarget::Row(row(&app, "b")));
+    let at = at.map(|(r, _)| (r.x + 10.0, r.y + 5.0)).unwrap();
+    assert_eq!(app.log_range_context_target(at.0, at.1), Some(oids.clone()));
+    app.open_context_menu(MenuTarget::LogCommits(oids), (0.0, 0.0));
+    assert_eq!(menu_commands(&app), [(MenuCommand::LogSquashCommits, true)]);
+    app.run_menu_command(MenuCommand::LogSquashCommits);
+    paint(&mut app);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(dialog.name.text(), "b\n\nc");
+
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("b 和 c");
+    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", true));
+    assert_eq!(subjects(&dir), ["d", "b 和 c", "a"]);
+    assert!(dir.join("b.txt").exists() && dir.join("c.txt").exists());
+
+    app.start_squash_commits(vec![rev(&dir, "HEAD"), rev(&dir, "HEAD~2")]);
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(subjects(&dir), ["d", "b 和 c", "a"]);
+
+    let range = |app: &App| app.log_view().and_then(|v| v.selected_range());
+    app.press_log(LogTarget::Row(row(&app, "d")));
+    app.pointer.modifiers = ModifiersState::SHIFT;
+    app.press_log(LogTarget::Row(row(&app, "a")));
+    assert!(range(&app).is_some());
+    app.pointer.modifiers = command_modifiers();
+    app.press_log(LogTarget::Row(row(&app, "b 和 c")));
+    app.pointer.modifiers = ModifiersState::empty();
+    assert_eq!(range(&app), None);
 }

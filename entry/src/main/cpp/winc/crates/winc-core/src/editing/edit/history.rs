@@ -166,10 +166,14 @@ impl History {
         transaction.version = self.next_version;
 
         let grouping = self.groups > 0;
-        // 临时编辑期间的事务不并入开始之前的撤销单元，否则结束时无法单独撤回。
+        // 临时编辑期间的事务不并入开始之前的撤销单元，否则结束时无法单独撤回。整体替换没有可以
+        // 合并的文字，不并入其他事务，也不让其他事务并入。
         let floor = self.provisional.as_ref().map_or(0, |p| p.version);
+        let replaced = |t: &Transaction| t.kind == EditKind::Replaced;
         if (amend || !self.sealed)
-            && let Some(last) = self.undo.last_mut().filter(|last| last.version > floor)
+            && !replaced(&transaction)
+            && let Some(last) =
+                (self.undo.last_mut()).filter(|last| last.version > floor && !replaced(last))
             && (amend
                 || if grouping {
                     self.grouped
@@ -200,7 +204,10 @@ impl History {
             last.version = transaction.version;
             self.undo_bytes += added;
         } else {
-            transaction.bytes = changes_size(&transaction.changes);
+            // 整体替换不记录文字，占用的是调用方保存的文本，由它在创建时给出。
+            if transaction.kind != EditKind::Replaced {
+                transaction.bytes = changes_size(&transaction.changes);
+            }
             self.undo_bytes += transaction.bytes;
             self.sealed = false;
             self.grouped = grouping;
@@ -246,6 +253,7 @@ impl History {
             first: transaction.first_offset(),
             selection: transaction.before,
             extra: transaction.extra_before.clone(),
+            replaced: transaction.replaced_version(),
         };
         self.undo_bytes -= transaction.bytes;
         self.redo.push(transaction);
@@ -363,6 +371,12 @@ impl History {
         self.redo.last().map(|transaction| transaction.before)
     }
 
+    /// 版本号为 `version` 的事务是否还在撤销栈或重做栈中：被丢弃、清空或因新的修改不能再重做的
+    /// 不在。
+    pub fn holds(&self, version: u64) -> bool {
+        (self.undo.iter().chain(&self.redo)).any(|transaction| transaction.version == version)
+    }
+
     /// 重做最近撤销的事务；返回值含义同 [`Self::undo`]，重做栈为空时返回 `None`。
     pub fn redo(&mut self, text: &mut impl EditBuffer) -> Option<Restored> {
         let transaction = self.redo.pop()?;
@@ -371,6 +385,7 @@ impl History {
             selection: transaction.after,
             extra: transaction.extra_after.clone(),
             first: transaction.first_offset(),
+            replaced: transaction.replaced_version(),
         };
         self.undo_bytes += transaction.bytes;
         self.undo.push(transaction);
@@ -417,6 +432,9 @@ pub struct Restored {
     pub extra: Vec<Selection>,
     /// 修改涉及的最小位置（`char` 偏移），从这一行起重新高亮。
     pub first: usize,
+    /// 撤回或重做的是整体替换（[`EditKind::Replaced`]）时为它的版本号：文本没有改动，由调用方
+    /// 换回这一版本保存的文本。
+    pub replaced: Option<u64>,
 }
 
 /// 是否可以把 `next` 插入的文本追加到 `prev.inserted` 末尾：`next` 是纯插入，且紧接在 `prev`

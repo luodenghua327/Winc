@@ -61,6 +61,8 @@ pub enum PickerPart {
     ForgetFolder(usize),
     /// 连接远端主机的面板中第几行行尾的「✕」：从最近的记录中移除这个目录或主机。
     ForgetRemote(usize),
+    /// 位置浮窗标题行的「在辅助栏中显示」：列出的条目放进辅助栏（见 `App::pin_places`）。
+    DockPlaces,
 }
 
 /// 选择面板最小、最大的宽度（逻辑像素）：平时和 Git 上下文的行一样宽，两边对齐。最小宽度放得下
@@ -728,6 +730,7 @@ impl App {
             }
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
+            PickerPart::DockPlaces => self.pin_places(),
         }
         self.request_redraw();
     }
@@ -780,7 +783,8 @@ impl App {
         self.branch_picker_from(GitAnchor::Log)
     }
 
-    /// 是否为文件与分支比较的选择器：选中的分支或标签用于与当前文件比较，不切换分支。
+    /// 是否为比较用的选择器：选中的分支或标签用于与文件比较，或作为分支比较的另一方（见
+    /// `PickerState::compare_file`），不切换分支。
     pub(crate) fn picker_compares_branch(&self) -> bool {
         self.branch_picker_from(GitAnchor::Compare)
     }
@@ -1136,7 +1140,7 @@ impl App {
                 return;
             }
         }
-        // 文件与分支比较：选分支或标签后与目标文件比较，分组和目录仍然展开或收起。读取时写出
+        // 比较：选分支或标签后与目标文件或当前分支比较，分组和目录仍然展开或收起。读取时写出
         // 完整的引用名：短名称在标签、本地分支、远程分支同名时按 Git 的顺序解析，可能指向别处。
         if self.picker_compares_branch() {
             let chosen = match &row {
@@ -1154,8 +1158,9 @@ impl App {
             if let Some((rev, label)) = chosen {
                 let target = self.overlays.picker.compare_file.take();
                 self.close_picker();
-                if let Some((root, path)) = target {
-                    self.compare_file_with_branch(root, path, rev, label);
+                match target {
+                    Some((root, path)) => self.compare_file_with_branch(root, path, rev, label),
+                    None => self.change_compare_target(rev, label),
                 }
                 return;
             }

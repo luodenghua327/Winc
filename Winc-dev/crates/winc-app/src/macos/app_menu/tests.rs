@@ -1,5 +1,5 @@
 //! `app_menu` 的测试：向一个公开的 `NSObject` 子类添加方法后只生效一次，并用类型编码调用
-//! 验证参数与返回值；文件、目录和网址交给回调时只保留文件路径；应用菜单的项改用显示名。
+//! 验证参数与返回值；文件、目录和网址交给回调时只保留文件路径；应用菜单的项按界面语言命名。
 
 use super::*;
 
@@ -245,22 +245,18 @@ fn install_item_goes_right_below_settings() {
 }
 
 #[test]
-fn menu_items_take_the_display_name() {
-    // `winit` 按进程名写的项换成显示名。
+fn the_app_menu_is_titled_in_the_interface_language() {
+    // `winit` 按英文和进程名建的项按动作换成界面语言的标题，应用名用显示名。
     assert_eq!(
-        renamed_title("About winc", "winc", "Winc").as_deref(),
-        Some("About Winc")
+        app_menu_title("terminate:", "Winc").as_deref(),
+        Some("退出 Winc")
     );
     assert_eq!(
-        renamed_title("Quit winc", "winc", "Winc").as_deref(),
-        Some("Quit Winc")
+        app_menu_title("hideOtherApplications:", "Winc").as_deref(),
+        Some("隐藏其他")
     );
-    // 不以进程名结尾的项、只是以这几个字母结尾的词，以及显示名与进程名相同（不在应用包中运行）
-    // 时都不改。
-    assert_eq!(renamed_title("Hide Others", "winc", "Winc"), None);
-    assert_eq!(renamed_title("Services", "winc", "Winc"), None);
-    assert_eq!(renamed_title("Quit xwinc", "winc", "Winc"), None);
-    assert_eq!(renamed_title("Quit winc", "winc", "winc"), None);
+    // 其他项（如「设置…」）不改。
+    assert_eq!(app_menu_title("wincOpenSettings:", "Winc"), None);
 }
 
 #[test]

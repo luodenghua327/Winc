@@ -55,6 +55,10 @@ LangString OpenFileVerb ${LANG_SIMPCHINESE} "通过 Winc 打开"
 LangString OpenFolderVerb ${LANG_ENGLISH} "Open in Winc"
 LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
 
+; Asked while Winc runs from the installation folder (see WaitForWinc).
+LangString WincRunning ${LANG_ENGLISH} "Winc is running. Close all Winc windows and try again."
+LangString WincRunning ${LANG_SIMPCHINESE} "Winc 正在运行。请关闭所有 Winc 窗口后重试。"
+
 ; Types winc can open, listed under Applications\winc.exe\SupportedTypes: winc appears in
 ; "Open with" > "Choose another app" for them. Nothing is written under the types themselves unless
 ; the optional file types section is selected, so Windows keeps their default program and icon and
@@ -74,6 +78,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} C c
   !insertmacro ${Action} CC c
   !insertmacro ${Action} CFG config
+  !insertmacro ${Action} CJ code
   !insertmacro ${Action} CJS javascript
   !insertmacro ${Action} CL code
   !insertmacro ${Action} CLJ code
@@ -98,6 +103,8 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} DESKTOP config
   !insertmacro ${Action} DIFF text
   !insertmacro ${Action} DOCKERFILE config
+  !insertmacro ${Action} DTS code
+  !insertmacro ${Action} DTSI code
   !insertmacro ${Action} DTX markup
   !insertmacro ${Action} EDN code
   !insertmacro ${Action} ENV config
@@ -112,9 +119,11 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} FSI code
   !insertmacro ${Action} FSPROJ markup
   !insertmacro ${Action} FSX code
+  !insertmacro ${Action} GD code
   !insertmacro ${Action} GEMSPEC code
   !insertmacro ${Action} GEOJSON json
   !insertmacro ${Action} GO go
+  !insertmacro ${Action} GODOT config
   !insertmacro ${Action} GQL code
   !insertmacro ${Action} GRADLE code
   !insertmacro ${Action} GRAPHQL code
@@ -165,6 +174,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} MARKDOWN markdown
   !insertmacro ${Action} MD markdown
   !insertmacro ${Action} MDOWN markdown
+  !insertmacro ${Action} MERMAID code
   !insertmacro ${Action} MJS javascript
   !insertmacro ${Action} MK script
   !insertmacro ${Action} MKD markdown
@@ -174,11 +184,13 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} MLL code
   !insertmacro ${Action} MLY code
   !insertmacro ${Action} MM code
+  !insertmacro ${Action} MMD code
   !insertmacro ${Action} MTS typescript
   !insertmacro ${Action} NDJSON json
   !insertmacro ${Action} NIX code
   !insertmacro ${Action} NJK markup
   !insertmacro ${Action} NOMAD code
+  !insertmacro ${Action} NU script
   !insertmacro ${Action} NUNJUCKS markup
   !insertmacro ${Action} NUSPEC markup
   !insertmacro ${Action} PATCH text
@@ -225,8 +237,10 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} STORYBOARD markup
   !insertmacro ${Action} STY markup
   !insertmacro ${Action} SUBLIME-PROJECT project
+  !insertmacro ${Action} SV code
   !insertmacro ${Action} SVELTE markup
   !insertmacro ${Action} SVG markup
+  !insertmacro ${Action} SVH code
   !insertmacro ${Action} SWIFT code
   !insertmacro ${Action} T code
   !insertmacro ${Action} TAB table
@@ -237,13 +251,17 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   !insertmacro ${Action} TFVARS code
   !insertmacro ${Action} TOML config
   !insertmacro ${Action} TPP c
+  !insertmacro ${Action} TRES config
   !insertmacro ${Action} TS typescript
+  !insertmacro ${Action} TSCN config
   !insertmacro ${Action} TSV table
   !insertmacro ${Action} TSX typescript
   !insertmacro ${Action} TXT text
   !insertmacro ${Action} TYP code
+  !insertmacro ${Action} V code
   !insertmacro ${Action} VBPROJ markup
   !insertmacro ${Action} VCXPROJ markup
+  !insertmacro ${Action} VH code
   !insertmacro ${Action} VUE markup
   !insertmacro ${Action} WEBMANIFEST json
   !insertmacro ${Action} WINC-PROJECT project
@@ -277,7 +295,8 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
 ; OpenWithProgids, and a user who then chose winc as the default program has a choice that names
 ; this ProgID; keeping it keeps that choice working.
 ; The ProgID carries the type's own document icon. Explorer shows it for a type whose chosen program
-; is this ProgID; a choice made through "Open with" names winc.exe instead and shows its icon.
+; is this ProgID; a choice made through "Open with" names winc.exe instead and shows the plain
+; document icon of Applications\winc.exe, not the program icon.
 !macro RegisterFileType Type Icon
   WriteRegStr HKCU "Software\Classes\Applications\winc.exe\SupportedTypes" ".${Type}" ""
   WriteRegStr HKCU "Software\Classes\winc.${Type}" "" "${Type} File"
@@ -378,6 +397,41 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
   Pop $0
 !macroend
 
+; Sets the error flag when NAME in the installation folder cannot be opened for writing, as while
+; it runs.
+!macro CheckClosed NAME
+  IfFileExists "$INSTDIR\${NAME}" 0 +3
+    FileOpen $0 "$INSTDIR\${NAME}" a
+    FileClose $0
+!macroend
+
+; While Winc runs from the installation folder, winc.exe and winc-pty.exe stay open: File would
+; stop on them with an error, or skip them in a silent installation and leave a mix of versions,
+; and Delete would leave them behind. The terminal helper winc-pty.exe outlives winc.exe briefly
+; while it closes the shells, so a silent run waits up to 5 s for them and then fails before
+; changing anything; an interactive one asks to close Winc.
+!macro WaitForWinc UN
+  Function ${UN}WaitForWinc
+    StrCpy $1 0
+    check:
+      ClearErrors
+      !insertmacro CheckClosed "winc.exe"
+      !insertmacro CheckClosed "winc-pty.exe"
+      IfErrors 0 closed
+      IfSilent 0 ask
+      IntOp $1 $1 + 1
+      IntCmp $1 20 ask
+      Sleep 250
+      Goto check
+    ask:
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(WincRunning)" /SD IDCANCEL IDRETRY check
+      Abort
+    closed:
+  FunctionEnd
+!macroend
+!insertmacro WaitForWinc ""
+!insertmacro WaitForWinc "un."
+
 ; These files belong to processes that exit shortly after winc does, so they can still be open:
 ; winc-watch inside a WSL distribution, OpenConsole.exe and conpty.dll with a closing terminal.
 ; Waits up to 5 s; a file that stays open keeps the old copy until the next update.
@@ -412,19 +466,24 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Winc 中打开"
 
 Section "Winc" SEC_MAIN
   SectionIn RO
+  Call WaitForWinc
   SetShellVarContext current
   SetOutPath "$INSTDIR"
+  ; One opened after WaitForWinc fails the installation instead of being skipped.
+  AllowSkipFiles off
   File "${SOURCE}\winc.exe"
   File "${SOURCE}\winc-pty.exe"
+  AllowSkipFiles on
   !insertmacro InstallRetrying "OpenConsole.exe"
   !insertmacro InstallRetrying "conpty.dll"
   !insertmacro InstallRetrying "winc-watch"
-  File "${SOURCE}\winc-server-Linux-x86_64"
-  File "${SOURCE}\winc-server-Linux-aarch64"
-  File "${SOURCE}\winc-server-Darwin-arm64"
-  File "${SOURCE}\winc-server-Darwin-x86_64"
-  File "${SOURCE}\winc-server-Windows-x86_64"
-  File "${SOURCE}\winc-server-Windows-aarch64"
+  ; Earlier versions installed the remote servers here; winc now downloads the one a host needs.
+  Delete "$INSTDIR\winc-server-Linux-x86_64"
+  Delete "$INSTDIR\winc-server-Linux-aarch64"
+  Delete "$INSTDIR\winc-server-Darwin-arm64"
+  Delete "$INSTDIR\winc-server-Darwin-x86_64"
+  Delete "$INSTDIR\winc-server-Windows-x86_64"
+  Delete "$INSTDIR\winc-server-Windows-aarch64"
   File "${SOURCE}\winc.ico"
   File "${SOURCE}\LICENSE"
   File "${SOURCE}\NOTICE"
@@ -451,7 +510,7 @@ Section "Winc" SEC_MAIN
   Delete "$SMPROGRAMS\winc.lnk"
   CreateShortcut "$SMPROGRAMS\Winc.lnk" "$INSTDIR\winc.exe" "" "$INSTDIR\winc.ico"
   WriteRegStr HKCU "Software\Classes\Applications\winc.exe" "FriendlyAppName" "Winc"
-  WriteRegStr HKCU "Software\Classes\Applications\winc.exe\DefaultIcon" "" "$INSTDIR\winc.exe,0"
+  WriteRegStr HKCU "Software\Classes\Applications\winc.exe\DefaultIcon" "" "$INSTDIR\icons\file.ico"
   WriteRegStr HKCU "Software\Classes\Applications\winc.exe\shell\open\command" "" '"$INSTDIR\winc.exe" "%1"'
   !insertmacro ForEachRetiredFileType UnregisterFileType
   !insertmacro ForEachFileType UnlistFileType
@@ -527,6 +586,7 @@ Function .onInit
 FunctionEnd
 
 Section "Uninstall"
+  Call un.WaitForWinc
   SetShellVarContext current
   Delete "$SMPROGRAMS\Winc.lnk"
   Delete "$INSTDIR\winc.exe"
@@ -534,12 +594,6 @@ Section "Uninstall"
   !insertmacro DeleteRetrying "OpenConsole.exe"
   !insertmacro DeleteRetrying "conpty.dll"
   !insertmacro DeleteRetrying "winc-watch"
-  Delete "$INSTDIR\winc-server-Linux-x86_64"
-  Delete "$INSTDIR\winc-server-Linux-aarch64"
-  Delete "$INSTDIR\winc-server-Darwin-arm64"
-  Delete "$INSTDIR\winc-server-Darwin-x86_64"
-  Delete "$INSTDIR\winc-server-Windows-x86_64"
-  Delete "$INSTDIR\winc-server-Windows-aarch64"
   Delete "$INSTDIR\winc.ico"
   Delete "$INSTDIR\winc-installation"
   Delete "$INSTDIR\LICENSE"

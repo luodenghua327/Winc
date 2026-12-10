@@ -73,11 +73,8 @@ fn a_read_only_side_takes_motions_selections_yanks_searches_and_marks() {
     keys(&mut app, "j\"+yy");
     assert_eq!(app.clipboard.copied.as_deref(), Some("THREE\n"));
 
-    // 查找：输入条、`n` 与 `*`。
-    keys(&mut app, "gg/");
-    assert_eq!(app.focus, Focus::Prompt);
-    app.edit_field(|field| field.insert("two"));
-    app.submit_prompt();
+    // 查找：查找条、`n` 与 `*`。
+    find(&mut app, "gg/", "two");
     assert_eq!(app.focus, Focus::Editor);
     assert_eq!(read(&mut app), Some((RIGHT, 4, 4)));
     keys(&mut app, "n");

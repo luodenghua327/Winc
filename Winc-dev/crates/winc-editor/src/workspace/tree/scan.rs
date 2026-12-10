@@ -12,7 +12,7 @@ pub struct DirScan {
     root: PathBuf,
     dirs: Vec<PathBuf>,
     expanded: Vec<PathBuf>,
-    sort_order: TreeSortOrder,
+    listing: Listing,
 }
 
 /// 后台读好的目录内容，见 [`DirScan::run`]，交给 [`Workspace::apply_scan`]。
@@ -23,8 +23,8 @@ pub struct DirListing {
     dirs: Vec<(PathBuf, Read)>,
     /// 已展开、但已经不是目录的路径。
     gone: Vec<PathBuf>,
-    /// 读取时采用的排序方式。
-    sort_order: TreeSortOrder,
+    /// 读目录的方式。
+    listing: Listing,
 }
 
 /// 读取一个目录的结果。
@@ -51,8 +51,8 @@ impl DirScan {
     /// 通常在后台线程上调用。在不能等待读取的线程上调用时，读不了的目录不当作已不存在，
     /// 由 [`Workspace::apply_scan`] 记下，留待后台重读。
     pub fn run(self) -> DirListing {
-        let sort_order = self.sort_order;
-        let read = |dir: &Path| match list_dir_sorted(dir, sort_order) {
+        let listing = self.listing;
+        let read = |dir: &Path| match list_dir_with(dir, listing) {
             Ok(fresh) => Read::Listed(fresh),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Read::Blocked,
             Err(error) if winc_backend::fs::is_absent(&error) => Read::Absent,
@@ -84,7 +84,7 @@ impl DirScan {
             dirs: self.dirs.into_iter().zip(read).collect(),
             gone,
             root: self.root,
-            sort_order,
+            listing,
         }
     }
 }
@@ -148,7 +148,7 @@ impl Workspace {
                 for path in paths {
                     if let Some(parent) = path.parent() {
                         dirs.insert(parent);
-                        if self.sort_order == TreeSortOrder::Modified {
+                        if self.listing.order == TreeSortOrder::Modified {
                             dirs.extend(parent.parent());
                         }
                     }
@@ -166,7 +166,7 @@ impl Workspace {
             root: self.root.clone(),
             dirs,
             expanded: self.expanded.iter().cloned().collect(),
-            sort_order: self.sort_order,
+            listing: self.listing,
         }
     }
 
@@ -185,7 +185,7 @@ impl Workspace {
             root: self.root.clone(),
             dirs,
             expanded: self.expanded.iter().cloned().collect(),
-            sort_order: self.sort_order,
+            listing: self.listing,
         })
     }
 
@@ -198,8 +198,8 @@ impl Workspace {
             return false;
         }
         let mut changed = false;
-        let stale_order = listing.sort_order != self.sort_order;
-        let need_mtime = stale_order && self.sort_order == TreeSortOrder::Modified;
+        let stale_order = listing.listing.order != self.listing.order;
+        let need_metadata = self.listing.metadata() && !listing.listing.metadata();
         for (dir, read) in listing.dirs {
             if matches!(read, Read::Blocked) {
                 self.missing.want(dir);
@@ -215,9 +215,9 @@ impl Workspace {
                         _ => Vec::new(),
                     };
                     if stale_order {
-                        sort_entries(&mut fresh, self.sort_order);
+                        sort_entries(&mut fresh, self.listing.order);
                     }
-                    if need_mtime && !fresh.is_empty() {
+                    if need_metadata && !fresh.is_empty() {
                         self.missing.want(dir.clone());
                     }
                     self.children.insert(dir.clone(), fresh.into());
@@ -242,17 +242,17 @@ impl Workspace {
                 }
                 (Some(cached), Read::Listed(mut fresh)) => {
                     if stale_order {
-                        sort_entries(&mut fresh, self.sort_order);
+                        sort_entries(&mut fresh, self.listing.order);
                     }
-                    if need_mtime && !fresh.is_empty() {
+                    if need_metadata && !fresh.is_empty() {
                         self.missing.want(dir.clone());
                     }
                     let same = cached.len() == fresh.len()
                         && cached.iter().zip(&fresh).all(|(a, b)| {
                             a.path == b.path
                                 && a.kind == b.kind
-                                && (self.sort_order != TreeSortOrder::Modified
-                                    || a.modified == b.modified)
+                                && (!self.listing.metadata()
+                                    || (a.modified, a.size) == (b.modified, b.size))
                         });
                     if !same {
                         self.children.insert(dir, fresh.into());

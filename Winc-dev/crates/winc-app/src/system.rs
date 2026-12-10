@@ -415,15 +415,23 @@ fn spawn(command: &mut Command) -> io::Result<()> {
 }
 
 /// 返回当前本地时间：年、月、日、时、分、秒。
+pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    local_time_at(
+        now.map_or(0, |d| d.as_secs())
+            .try_into()
+            .unwrap_or(i64::MAX),
+    )
+}
+
+/// 返回 Unix 秒 `secs` 在本机时区的时间：年、月、日、时、分、秒。夏令时按那一刻的规则算。
 #[cfg(unix)]
 #[allow(unsafe_code)] // localtime_r
-pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as libc::time_t;
+pub fn local_time_at(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+    let time = secs as libc::time_t;
     let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
-    // SAFETY: `localtime_r` 只读 `now`、只写传入的结构体，失败时返回空指针。
-    if unsafe { libc::localtime_r(&now, tm.as_mut_ptr()).is_null() } {
+    // SAFETY: `localtime_r` 只读 `time`、只写传入的结构体，失败时返回空指针。
+    if unsafe { libc::localtime_r(&time, tm.as_mut_ptr()).is_null() } {
         return (1970, 1, 1, 0, 0, 0);
     }
     // SAFETY: 调用成功时结构体已初始化。
@@ -432,15 +440,38 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     (y, mo, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
-/// 返回当前本地时间：年、月、日、时、分、秒。
+/// 返回 Unix 秒 `secs` 在本机时区的时间：年、月、日、时、分、秒。夏令时按那一刻的规则算。
 #[cfg(windows)]
-#[allow(unsafe_code)] // GetLocalTime
-pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
-    let mut t = std::mem::MaybeUninit::zeroed();
-    // SAFETY: `GetLocalTime` 只写传入的结构体，不会失败。
-    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(t.as_mut_ptr()) };
-    // SAFETY: 调用后结构体已初始化。
-    let t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { t.assume_init() };
+#[allow(unsafe_code)] // FileTimeToSystemTime、SystemTimeToTzSpecificLocalTime
+pub fn local_time_at(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME 从 1601 年起，以 100 纳秒为单位。
+    let Some(ticks) = (secs.checked_add(11_644_473_600))
+        .and_then(|s| u64::try_from(s).ok())
+        .and_then(|s| s.checked_mul(10_000_000))
+    else {
+        return (1970, 1, 1, 0, 0, 0);
+    };
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let (mut utc, mut local) = (
+        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
+        std::mem::MaybeUninit::<SYSTEMTIME>::zeroed(),
+    );
+    // SAFETY: 两个函数只读、写传入的结构体，失败时返回 0；第一个参数为空指针时按当前时区换算。
+    let ok = unsafe {
+        FileTimeToSystemTime(&file, utc.as_mut_ptr()) != 0
+            && SystemTimeToTzSpecificLocalTime(std::ptr::null(), utc.as_ptr(), local.as_mut_ptr())
+                != 0
+    };
+    if !ok {
+        return (1970, 1, 1, 0, 0, 0);
+    }
+    // SAFETY: 调用成功时结构体已初始化。
+    let t = unsafe { local.assume_init() };
     let field = i32::from;
     let (y, mo, d) = (field(t.wYear), field(t.wMonth), field(t.wDay));
     (y, mo, d, field(t.wHour), field(t.wMinute), field(t.wSecond))

@@ -1,4 +1,4 @@
-//! 远端主机上的程序：用户登录 shell 的 `PATH`，以及按名字查找程序。
+//! 远端主机上的程序：用户登录 shell 的 `PATH`、用户的主目录，以及按名字查找程序。
 //!
 //! 服务进程由 `ssh` 直接启动，它的环境不经过用户的登录脚本，`PATH` 里通常没有用户自己安装的
 //! 工具（`~/.cargo/bin`、版本管理器的目录）。在远端运行用户的工具之前，先向登录 shell 问出
@@ -26,6 +26,9 @@ const ASK: &str = r#"s=${SHELL:-sh}; c='printf "\nwinc-path:%s\n" "$PATH"'
 
 /// 各台主机登录 shell 的 `PATH`；问不出来的记为 `None`，不反复再问。
 static PATHS: Mutex<Option<HashMap<Target, Option<String>>>> = Mutex::new(None);
+
+/// 各台主机上用户的主目录（远端路径）；问不出来的记为 `None`，不反复再问。
+static HOMES: Mutex<Option<HashMap<Target, Option<Vec<u8>>>>> = Mutex::new(None);
 
 /// 在 `dir` 所在的主机上运行 `exec`，返回它的退出状态和标准输出；失败或超时时返回 `None`。
 fn run(dir: &Path, exec: &Exec) -> Option<(Option<i32>, String)> {
@@ -69,6 +72,35 @@ pub fn login_path(dir: &Path) -> Option<String> {
         .get_or_insert_default()
         .insert(at.target, path.clone());
     path
+}
+
+/// 返回 `dir` 所在的远端主机上用户的主目录（虚拟路径）；`dir` 不在远端、主机是 Windows 或问不
+/// 出来时返回 `None`。第一次调用要等远端应答，在后台线程上调用。
+pub fn home_dir(dir: &Path) -> Option<PathBuf> {
+    let at = winc_backend::locate(dir)?;
+    if on_windows(&at.target) {
+        return None;
+    }
+    let known = |homes: &Option<HashMap<Target, Option<Vec<u8>>>>| {
+        homes.as_ref().and_then(|all| all.get(&at.target).cloned())
+    };
+    let cached = known(&HOMES.lock().unwrap_or_else(PoisonError::into_inner));
+    let home = match cached {
+        Some(home) => home,
+        None => {
+            let root = winc_backend::virtual_path(&at.target, b"/");
+            let exec = Exec::new("sh").arg("-c").arg(r#"printf '%s' "$HOME""#);
+            let home = ask(&root, &exec)
+                .filter(|home| home.starts_with('/'))
+                .map(String::into_bytes);
+            let mut homes = HOMES.lock().unwrap_or_else(PoisonError::into_inner);
+            homes
+                .get_or_insert_default()
+                .insert(at.target.clone(), home.clone());
+            home
+        }
+    };
+    Some(winc_backend::virtual_path(&at.target, &home?))
 }
 
 /// 在远端主机 `target` 上按登录 shell 的 `PATH` 依次查找程序 `names`，返回各自在那台主机上

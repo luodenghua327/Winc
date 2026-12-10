@@ -309,8 +309,16 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
 /// 按层级缩进名字（有查询时按匹配度重排、改为平铺并附上淡色的上级符号）。列出最近的目录（⌃R）时，
 /// 每条是「目录名 + 淡色的上级目录」。
 ///
-/// 文件索引尚未建好时，列表区显示「正在索引文件…」。
+/// 文件索引尚未建好时，列表区显示「正在索引文件…」。结果超出列表时右端有滚动条。
 pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
+    draw_picker_card(app, frame);
+    if let Some((list, scroll, content)) = app.picker_list_extent() {
+        draw_scrollbar(app, frame, ScrollArea::Picker, 0, list, scroll, content);
+    }
+}
+
+/// 绘制选择面板的卡片和结果列表，见 [`draw_picker`]。
+fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
     if app.picker_is_git() {
         super::git::picker::draw(app, frame);
         return;
@@ -324,6 +332,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
+        let bar = crate::app::workspace::picker::picker_parts(app, rect).bar;
+        let dock = crate::app::workspace::picker::places_dock_button(bar);
+        app.hits.picker_parts = vec![(dock, crate::app::PickerPart::DockPlaces)];
         return;
     }
 
@@ -376,6 +387,9 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if picker_goes_to_line(app_mut) {
             let total = app_mut.editor.active().map_or(0, |d| d.text().line_count());
             t!("workspace-goto-total", count = total)
+        } else if app_mut.editor.root().is_none() {
+            // 没有打开目录：只能输入完整路径，没有文件数可写。
+            String::new()
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.quick_open_len();
@@ -476,7 +490,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         draw_symbol_rows(app, frame, &parts);
         return;
     }
-    if app.editor.root().is_none() {
+    // 没有打开目录、也没有写出存在的文件：说明可以输入完整路径或命令。
+    if app.editor.root().is_none() && app.overlays.picker.hits.is_empty() {
         let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
         let message = t!("workspace-picker-no-folder");
         ui_text(

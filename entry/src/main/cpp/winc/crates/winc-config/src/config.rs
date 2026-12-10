@@ -86,7 +86,10 @@ pub struct Config {
     /// macOS 上关闭最后一个窗口时是否退出应用，默认为否（应用留在程序坞中）；其他平台上关闭
     /// 最后一个窗口总是退出。
     pub quit_on_last_window_close: Option<bool>,
-    /// 启动时打开上次退出时打开的目录和标签，默认为开。
+    /// 没有打开目录的窗口在关闭最后一个标签后是否随之关闭，默认为否（回到开始页）。打开了目录的
+    /// 窗口不受影响。
+    pub close_when_empty: Option<bool>,
+    /// 启动时打开上次退出时打开的目录和标签，没有打开目录时恢复当时的文件标签，默认为开。
     ///
     /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
     pub restore_folder: Option<bool>,
@@ -135,9 +138,9 @@ pub struct Config {
     pub cursor_blinking: Option<bool>,
     /// 显示大纲（当前文件的函数、类型、标题），默认为是。
     pub outline: Option<bool>,
-    /// 大纲放在编辑区右侧单独的一栏，而不是侧栏文件视图的底部，默认为否。配置中写作
-    /// `editor.outlinePosition`，取值为 `sidebar` 或 `right`。
-    pub outline_right: Option<bool>,
+    /// 大纲的位置：侧栏文件树的下方（默认），或编辑区下方、右侧的辅助栏中的一个标签。配置中
+    /// 写作 `editor.outlinePosition`，取值为 `sidebar`、`bottom` 或 `right`。
+    pub outline_position: Option<OutlinePosition>,
     /// 何时显示空格和制表符，默认为选中时。
     pub render_whitespace: Option<RenderWhitespace>,
     /// 在行尾标出该行的换行符（LF、CRLF 或 CR），默认为否。
@@ -168,6 +171,9 @@ pub struct Config {
     pub full_tab_names: Option<bool>,
     /// 双击编辑器的标签时关闭该标签，不再用于保留预览标签，默认为否。
     pub close_tab_on_double_click: Option<bool>,
+    /// 双击标签栏的空白处时新建未命名文件，默认为否；为否时与标题栏的其余空白处一样，按系统
+    /// 设置缩放或最小化窗口。
+    pub new_file_on_double_click: Option<bool>,
     /// 新窗口沿用上次关闭时的大小和位置，默认为是。
     pub restore_window: Option<bool>,
     /// 配色：`auto` 跟随系统，`dark` 或 `light` 强制指定。
@@ -182,9 +188,9 @@ pub struct Config {
     pub markdown_remote_images: Option<bool>,
     /// Markdown 预览正文的最大宽度，默认为 [`TextWidth::Standard`]。
     pub markdown_text_width: Option<TextWidth>,
-    /// 分栏时预览的位置。配置中写作 `markdown.splitPreviewPosition`，取值为 `left` 或
-    /// `right`，默认为右侧。
-    pub split_preview_left: Option<bool>,
+    /// 分栏时预览的位置。配置中写作 `markdown.splitPreviewPosition`，取值为 `right`、
+    /// `left`、`bottom` 或 `top`，默认为右侧。
+    pub split_preview_position: Option<SplitPosition>,
     /// Markdown 预览正文的字体，写法同 [`Config::editor_font`]；未设置时与界面字体相同。
     pub markdown_font: Option<String>,
     /// Markdown 预览正文的字号（点）；未设置时随编辑区字号按比例变化。
@@ -194,6 +200,9 @@ pub struct Config {
     /// Markdown 预览是否显示行号，默认为是：可编辑的预览在左侧写原文行号，其余预览在代码块中
     /// 写从 1 起的行号。
     pub markdown_line_numbers: Option<bool>,
+    /// Markdown 预览中段落、列表项里的单个换行是否按空格连接（严格换行），默认为否：保留原文的
+    /// 换行。为是时行尾两个空格或反斜杠才换行。
+    pub markdown_strict_breaks: Option<bool>,
     /// Markdown 预览左侧是否显示标题目录（每个标题一条横线，鼠标停留时展开为标题列表），默认
     /// 为是。
     pub markdown_outline: Option<bool>,
@@ -235,6 +244,8 @@ pub struct Config {
     pub tree_auto_reveal: Option<bool>,
     /// 文件树的排序方式，默认为按名称排序。
     pub tree_sort_order: Option<TreeSortOrder>,
+    /// 鼠标停在文件树的文件上时是否显示它的大小和修改时间；未设置时不显示。
+    pub tree_show_details: Option<bool>,
     /// 「在外部终端中打开」使用的终端程序；未设置时使用系统默认的终端程序。
     pub external_terminal: Option<String>,
     /// 是否开启 Vim 模式，默认为否。
@@ -300,6 +311,8 @@ pub struct Config {
     pub terminal_shell_integration: Option<bool>,
     /// 关闭还有程序在运行的终端标签前是否先确认，默认为是。
     pub terminal_confirm_close: Option<bool>,
+    /// 重新打开目录时，终端是否先显示上次最近的输出，默认为是。输出保存在状态文件旁。
+    pub terminal_restore_output: Option<bool>,
     /// 用户自己没设提示符时，终端里换成 winc 的提示符（目录、Git 分支、上一条命令的成败），ls 带
     /// 颜色，zsh 的补全用菜单；默认为是。
     pub terminal_prompt: Option<bool>,
@@ -326,7 +339,7 @@ pub struct Config {
     /// 远端的文件在这些目录之内时，「在文件管理器中显示」「用默认应用打开」改为对本机上
     /// 对应的位置执行；默认没有。键已规范：路径中没有空段、`.` 和 `..`。
     pub remote_local_folders: BTreeMap<String, String>,
-    /// 键位方案：`idea` 或 `vscode`；没写时用 `idea`。
+    /// 键位方案：`idea`、`vscode` 或 `eclipse`；没写时用 `idea`。
     pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。
     pub shortcuts: BTreeMap<String, Vec<String>>,
@@ -355,6 +368,9 @@ pub struct Config {
     /// 是否定时在后台获取远程仓库的更新，默认为否：获取会连接远程，需要认证的远程可能每次都
     /// 要求操作。
     pub git_auto_fetch: Option<bool>,
+    /// 自建平台的域名（小写）→ 平台（`github`、`gitlab`、`bitbucket`、`gitea`），决定提交、分支的
+    /// 网页链接怎么写；没写的域名按名字判断。
+    pub git_forges: BTreeMap<String, String>,
     /// 提交视图是否使用暂存区视图（按暂存区分组，提交暂存区的内容），默认为否，用勾选决定提交的
     /// 内容。
     pub git_staging_area: Option<bool>,
@@ -401,6 +417,12 @@ pub struct Config {
     /// 的写法；为 `None` 时使用默认的名单（`winc_search::DEFAULT_EXCLUDE`）。项目配置中的规则
     /// 追加在用户配置之后。
     pub files_exclude: Option<Vec<String>>,
+    /// 保存时是否删除行尾空白（`files.trimTrailingWhitespace`），默认为否；Markdown 文件不删，
+    /// `.editorconfig` 写了的以它为准。
+    pub files_trim_trailing_whitespace: Option<bool>,
+    /// 保存时是否在文件末尾补一个换行（`files.insertFinalNewline`），默认为否；`.editorconfig`
+    /// 写了的以它为准。
+    pub files_insert_final_newline: Option<bool>,
     /// 保存时先格式化，默认为否。
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
@@ -420,8 +442,26 @@ pub struct Config {
     /// 是否为所有项目直接启动找到的语言服务器，不再询问，默认为否；为否时只直接启动用户为该
     /// 项目启用过的服务器。
     pub lsp_auto_start: Option<bool>,
-    /// 按语言标识指定的语言服务器命令。
-    pub lsp_commands: BTreeMap<String, String>,
+    /// 是否显示语言服务器的内联提示（类型、参数名等），默认为是。
+    pub lsp_inlay_hints: Option<bool>,
+    /// 按语言标识指定的语言服务器命令，同时运行的多个服务器按顺序排列，至少有一项。
+    ///
+    /// 第一项为主服务器：只能取一个结果的请求先交给它。
+    pub lsp_commands: BTreeMap<String, Vec<String>>,
+    /// 各语言服务器的设置，键是服务器的程序名（不含扩展名，如 `rust-analyzer`）。
+    pub lsp_servers: BTreeMap<String, LspServer>,
+}
+
+/// 一个语言服务器的设置（`lsp.servers` 中的一项）。内容按服务器自己的文档书写，原样交给服务器。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LspServer {
+    /// 服务器查询的设置（`workspace/configuration`），按服务器文档中的完整结构书写，例如
+    /// `{"rust-analyzer": {"check": {"command": "clippy"}}}`。修改后通知运行中的服务器。
+    pub settings: Option<Json>,
+    /// 初始化请求中的 `initializationOptions`。修改后重新启动服务器。
+    pub initialization_options: Option<Json>,
+    /// 启动服务器时加上的环境变量。修改后重新启动服务器。
+    pub env: BTreeMap<String, String>,
 }
 
 /// 终端里哪一边的 ⌥ 当 Meta 用；另一边仍然输入 `å`、`∑` 这类字符。
@@ -536,6 +576,33 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+}
+
+/// 大纲的位置（`editor.outlinePosition`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlinePosition {
+    /// 侧栏文件树的下方。
+    #[default]
+    Sidebar,
+    /// 编辑区下方的辅助栏中的一个标签。
+    Bottom,
+    /// 编辑区右侧的辅助栏中的一个标签。早先的版本中这个取值是编辑区右侧单独的一栏，现在由
+    /// 右侧的辅助栏代替。
+    Right,
+}
+
+impl OutlinePosition {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Sidebar, Self::Bottom, Self::Right];
+
+    /// 配置中的写法。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Sidebar => "sidebar",
+            Self::Bottom => "bottom",
+            Self::Right => "right",
+        }
+    }
 }
 
 /// 文件树的排序方式。
@@ -816,6 +883,35 @@ impl TextWidth {
     pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
 }
 
+/// 分栏时预览所在的位置：左右分栏时在右侧或左侧，上下分栏时在下方或上方。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplitPosition {
+    /// 右侧。
+    #[default]
+    Right,
+    /// 左侧。
+    Left,
+    /// 下方。
+    Bottom,
+    /// 上方。
+    Top,
+}
+
+impl SplitPosition {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [SplitPosition; 4] = [Self::Right, Self::Left, Self::Bottom, Self::Top];
+
+    /// 是否上下分栏。
+    pub fn vertical(self) -> bool {
+        matches!(self, Self::Bottom | Self::Top)
+    }
+
+    /// 预览是否在前（左侧或上方），源代码在后。
+    pub fn preview_first(self) -> bool {
+        matches!(self, Self::Left | Self::Top)
+    }
+}
+
 /// 背景图在窗口中的显示方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BackgroundFit {
@@ -948,6 +1044,15 @@ impl Config {
                 vec![t!("config-read-failed", error = e.to_string())],
             ),
         }
+    }
+
+    /// 重新读入配置文件 `path`（程序运行时用户改写了它），返回值含义同 [`Config::load_from`]。
+    ///
+    /// 读不了或不是 JSON 对象时返回 `None`：调用方保留现有的配置，不退回默认设置。
+    pub fn reload_from(path: &Path) -> Option<(Config, Vec<String>)> {
+        let text = std::fs::read_to_string(path).ok()?;
+        Json::parse_jsonc(&text)?.0.as_object()?;
+        Some(Config::parse(&text))
     }
 
     /// 解析配置文件内容，返回设置和所有无法理解的地方；任何输入都不会 panic。

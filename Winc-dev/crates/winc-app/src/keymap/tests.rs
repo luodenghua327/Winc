@@ -103,10 +103,10 @@ fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
     }
 }
 
-/// 两套方案在三个系统上都用 `Ctrl+Tab`、`Ctrl+Shift+Tab` 按最近使用切换标签页；焦点在终端时
+/// 各方案在三个系统上都用 `Ctrl+Tab`、`Ctrl+Shift+Tab` 按最近使用切换标签页；焦点在终端时
 /// 两个方向都交给终端程序。
 #[test]
-fn ctrl_tab_switches_tabs_in_both_presets() {
+fn ctrl_tab_switches_tabs_in_every_preset() {
     for (os, preset) in ALL_OS
         .into_iter()
         .flat_map(|os| Preset::ALL.map(|p| (os, p)))
@@ -328,6 +328,9 @@ fn no_two_bindings_fight_over_a_key() {
                     (Action::RemoveSecondaryCursors, Action::ClearWordHighlights)
                         | (Action::GitRewordCommit, Action::LspRename)
                         | (Action::GitRewordCommit, Action::LspNextProblem)
+                        | (Action::GitRewordCommit, Action::LspHover)
+                        | (Action::LspNextProblem, Action::NextDifference)
+                        | (Action::LspPreviousProblem, Action::PreviousDifference)
                         | (Action::LatexFocusMode, Action::LspNextProblem)
                 );
                 assert!(
@@ -411,10 +414,11 @@ fn full_screen_is_on_ctrl_cmd_f_on_macos_and_f11_on_the_others() {
 #[test]
 fn vscode_key_labels_per_system() {
     let (cmd, ctrl, shift, alt) = (Mods::META, Mods::CTRL, Mods::SHIFT, Mods::ALT);
+    // 只看键盘上的键：后退、前进另有鼠标侧键（各方案共用）。
     let label = |os: Os, action: Action| {
         bindings(os)
             .iter()
-            .filter(|b| b.action == action)
+            .filter(|b| b.action == action && !b.first.key.is_mouse())
             .map(|b| b.label(os))
             .collect::<Vec<_>>()
     };
@@ -651,6 +655,7 @@ fn edits_in_diff_matches_the_diff_command_list() {
     use Action::*;
     let expected = [
         Save,
+        SaveWithoutFormatting,
         Undo,
         Redo,
         Cut,
@@ -771,6 +776,41 @@ fn a_key_taken_by_the_input_method_still_matches_with_ctrl() {
         stroke(PhysicalKey::Code(Code::F1), ModifiersState::CONTROL),
         None
     );
+}
+
+/// 非拉丁字母的键盘上，按住 Ctrl、Alt 或 ⌘ 时按键位取美式键盘上的字符，快捷键照常生效；
+/// 不按修饰键（打字）和 Windows 上按 Ctrl+Alt（`AltGr`）时不换，键面已是 ASCII 的不换。
+#[test]
+fn shortcuts_follow_key_positions_on_non_latin_layouts() {
+    use winit::keyboard::{Key, KeyCode as Code, ModifiersState as M, PhysicalKey};
+
+    let base =
+        |text: &str, code, m| base_of(&Key::Character(text.into()), PhysicalKey::Code(code), m);
+    for m in [M::CONTROL, M::CONTROL | M::SHIFT, M::ALT, M::SUPER] {
+        assert_eq!(base("ф", Code::KeyA, m), "a", "{m:?}");
+        assert_eq!(base("α", Code::KeyA, m), "a", "{m:?}");
+    }
+    assert_eq!(base("ф", Code::KeyA, M::empty()), "ф");
+    let altgr = if cfg!(windows) { "ф" } else { "a" };
+    assert_eq!(base("ф", Code::KeyA, M::CONTROL | M::ALT), altgr);
+    // 标点键同样按键位；键面已是 ASCII 的按键面（德文键盘上 Y 键输入的是 z），没有对应字符的
+    // 键原样保留。
+    assert_eq!(base("х", Code::BracketLeft, M::CONTROL), "[");
+    assert_eq!(base("z", Code::KeyY, M::CONTROL), "z");
+    assert_eq!(base("é", Code::F1, M::CONTROL), "é");
+
+    let stroke = Stroke::from_event(
+        &Key::Character("ф".into()),
+        &base("ф", Code::KeyA, M::CONTROL),
+        PhysicalKey::Code(Code::KeyA),
+        winit::keyboard::KeyLocation::Standard,
+        M::CONTROL,
+    )
+    .unwrap();
+    assert!(matches!(
+        lookup(&bindings(Os::Windows), stroke, None, Context::Editor),
+        Lookup::Run(actions) if actions.contains(&Action::SelectAll)
+    ));
 }
 
 #[test]
@@ -895,6 +935,58 @@ fn idea_key_labels_per_system() {
 }
 
 /// 按键的写法读入后再写出不变；写法不对时读不出来。
+/// Eclipse 方案（#1063）：Eclipse 的键；Eclipse 没有的命令沿用 IDEA 的键，被 Eclipse 占用的
+/// 键不沿用。
+#[test]
+fn eclipse_keys_fall_back_to_idea_for_other_commands() {
+    let label = |os: Os, action: Action| {
+        (Preset::Eclipse.bindings(os).iter())
+            .filter(|b| b.action == action)
+            .map(|b| b.label(os))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(label(Os::Windows, Action::QuickOpen), ["Ctrl+Shift+R"]);
+    assert_eq!(label(Os::Mac, Action::QuickOpen), ["⇧⌘R"]);
+    assert_eq!(label(Os::Windows, Action::DeleteLine), ["Ctrl+D"]);
+    assert_eq!(label(Os::Windows, Action::CopyLinesDown), ["Ctrl+Alt+↓"]);
+    assert_eq!(label(Os::Mac, Action::LspCodeActions), ["⌘1"]);
+    assert_eq!(label(Os::Windows, Action::GitShowLog), ["Alt+9"]);
+    // IDEA 的 `Ctrl+Y` 是删除行，在 Eclipse 方案中是重做。
+    assert_eq!(label(Os::Windows, Action::Redo), ["Ctrl+Y"]);
+    // Eclipse 惯用于类型层次的 `Ctrl+T` 不沿用 IDEA 方案的 Git 拉取。
+    assert!(label(Os::Windows, Action::GitPull).is_empty());
+    assert!(label(Os::Mac, Action::GitPull).is_empty());
+    // 「下一处标注」：编辑区中先是问题，差异中问题不可用时转到下一处改动。
+    let table = Preset::Eclipse.bindings(Os::Windows);
+    let stroke = Stroke {
+        key: KeyCode::Char('.'),
+        mods: Mods::CTRL,
+    };
+    let found = lookup(&table, stroke, None, Context::Editor);
+    let expected = vec![Action::LspNextProblem, Action::NextDifference];
+    assert_eq!(found, Lookup::Run(expected));
+}
+
+/// 鼠标侧键在各方案中默认后退、前进，焦点在终端里同样执行；中键默认没有绑定（#1049）。
+#[test]
+fn side_mouse_buttons_go_back_and_forward_everywhere() {
+    let mouse = |key| Stroke {
+        key,
+        mods: Mods::NONE,
+    };
+    for preset in Preset::ALL {
+        let table = preset.bindings(Os::CURRENT);
+        for context in [Context::Editor, Context::Terminal, Context::Other] {
+            let back = lookup(&table, mouse(KeyCode::MouseBack), None, context);
+            assert_eq!(back, Lookup::Run(vec![Action::GoBack]), "{preset:?}");
+            let forward = lookup(&table, mouse(KeyCode::MouseForward), None, context);
+            assert_eq!(forward, Lookup::Run(vec![Action::GoForward]), "{preset:?}");
+            let middle = lookup(&table, mouse(KeyCode::MouseMiddle), None, context);
+            assert_eq!(middle, Lookup::None, "{preset:?}");
+        }
+    }
+}
+
 #[test]
 fn key_specs_round_trip() {
     for os in ALL_OS {

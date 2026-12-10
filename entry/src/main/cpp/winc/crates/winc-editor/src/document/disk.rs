@@ -620,6 +620,7 @@ impl Document {
         let (line, col) = self.text.pos_to_line_col(self.selection.head);
         self.set_content(loaded);
         self.history.clear();
+        self.forget_replaced();
         self.selection = Selection::point(self.text.line_col_to_pos(line, col));
         self.goal_cell = None;
         self.after_change(0);
@@ -820,10 +821,15 @@ impl Document {
 
     /// 和 [`Document::set_path`] 一样，但用已经读好的 `.editorconfig` 设置 `config`，不访问磁盘。
     fn set_path_with(&mut self, path: PathBuf, config: FileConfig) {
+        self.editorconfig = config;
+        self.set_file_path(path);
+    }
+
+    /// 记录路径并按文件名和已有的首行内容识别语言。
+    pub(super) fn set_file_path(&mut self, path: PathBuf) {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             self.set_language(name);
         }
-        self.editorconfig = config;
         self.path = Some(path);
     }
 
@@ -894,7 +900,7 @@ impl Document {
     /// [`Document::open_any`] 相同。
     pub fn from_opened(id: DocumentId, path: PathBuf, opened: Opened) -> Self {
         let mut document = Document::empty(id);
-        document.set_path_with(path, opened.config);
+        document.editorconfig = opened.config;
         match opened.content {
             OpenedContent::Image(mtime) => {
                 document.readonly = true;
@@ -933,6 +939,7 @@ impl Document {
                 document.unsupported = Some(e.into());
             }
         }
+        document.set_file_path(path);
         document
     }
 

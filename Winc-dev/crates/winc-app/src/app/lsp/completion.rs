@@ -59,12 +59,14 @@ struct List {
     cursor: Cursor,
     /// 请求时的全文。
     text: Rope,
-    /// 响应的位置编码。
+    /// 候选中范围的位置编码：各服务器的候选都已换算为此编码。
     encoding: PositionEncoding,
-    /// 服务器是否还可以返回更多候选。
+    /// 是否有服务器还可以返回更多候选。
     incomplete: bool,
     /// 候选按服务器给出的顺序字段排列。
     items: Vec<CompletionItem>,
+    /// 给出各候选的服务器及其位置编码，与候选按相同顺序保存。
+    sources: Vec<(ServerKey, PositionEncoding)>,
     /// 候选用于筛选的小写名称，与候选按相同顺序保存。
     filters: Vec<String>,
     /// 列表的序号，每次收到新的候选列表时递增；延迟获取的说明按此核对所属列表。
@@ -74,6 +76,7 @@ struct List {
 }
 
 /// 把服务器按请求时文本给出的范围换算到接受候选时文本所需的快照。
+#[derive(Clone)]
 struct Origin {
     /// 原请求的光标位置。
     cursor: Cursor,
@@ -104,6 +107,7 @@ impl Origin {
 }
 
 /// 已插入主编辑、等待服务器补充附加修改（例如自动导入）的候选。
+#[derive(Clone)]
 pub(super) struct Resolving {
     /// 请求时的快照。
     origin: Origin,
@@ -208,20 +212,19 @@ impl App {
                     .head
                     .checked_sub(1)
                     .and_then(|at| doc.text().rope()?.get_char(at));
-                let caps = self.lsp_caps()?;
-                let trigger = caps
-                    .completion
-                    .as_ref()?
-                    .trigger_characters
-                    .iter()
-                    .find(|trigger| {
-                        after.is_some_and(|ch| ch.encode_utf8(&mut [0; 4]) == trigger.as_str())
-                    });
+                let after = after.map(|ch| ch.to_string());
+                let trigger = self.lsp_find(|_, caps| {
+                    let triggers = &caps.completion.as_ref()?.trigger_characters;
+                    triggers
+                        .iter()
+                        .find(|t| after.as_ref() == Some(*t))
+                        .cloned()
+                });
                 if trigger.is_some() || cursor.head > cursor.start {
                     let trigger = if valid && incomplete {
                         CompletionTrigger::Incomplete
                     } else if let Some(trigger) = trigger {
-                        CompletionTrigger::Character(trigger.clone())
+                        CompletionTrigger::Character(trigger)
                     } else {
                         CompletionTrigger::Invoked
                     };
@@ -307,31 +310,38 @@ impl App {
 
     /// 以最新的文档和光标位置排入补全查询。
     fn request_completion(&mut self, trigger: CompletionTrigger) {
-        if !self
-            .lsp_caps()
-            .is_some_and(|caps| caps.completion.is_some())
-        {
+        if !self.lsp_any(|caps| caps.completion.is_some()) {
             return;
         }
         let Some(cursor) = self.completion_cursor() else {
             return;
         };
         self.lsp.completion.seen = Some((cursor.doc, cursor.revision, cursor.head));
-        self.request_lsp(Feature::Completion, |doc, caps| {
+        self.request_lsp(Feature::Completion, move |doc, caps| {
+            let options = caps.completion.as_ref()?;
             let position = caps
                 .encoding
                 .position(doc.text().rope()?, doc.selection.head)?;
+            // 触发字符只告诉声明了它的服务器，其余服务器按普通的请求处理。
+            let trigger = match &trigger {
+                CompletionTrigger::Character(c) if !options.trigger_characters.contains(c) => {
+                    CompletionTrigger::Invoked
+                }
+                trigger => trigger.clone(),
+            };
             Some(Request::Completion { position, trigger })
         });
     }
 
-    /// 保存可筛选的候选，并把匹配项交给现有补全列表。
+    /// 合并各服务器的候选（按服务器在文档中的顺序给出）并保存，再把匹配项交给现有补全列表。
+    ///
+    /// 候选中的范围换算为第一个服务器的位置编码；无法换算的候选舍去。
     pub(super) fn lsp_completion_result(
         &mut self,
-        encoding: PositionEncoding,
-        completion: Option<Completion>,
+        lists: Vec<(ServerKey, PositionEncoding, Completion)>,
     ) {
-        let (Some(cursor), Some(mut completion)) = (self.completion_cursor(), completion) else {
+        let (Some(cursor), Some(encoding)) = (self.completion_cursor(), lists.first().map(|l| l.1))
+        else {
             self.dismiss_lsp_completion();
             return;
         };
@@ -343,12 +353,20 @@ impl App {
         else {
             return;
         };
-        completion
-            .items
-            .retain(|item| item.insert_text_format != Some(2));
-        completion.items.sort_by(|a, b| order(a).cmp(order(b)));
-        let filters = completion
-            .items
+        let mut incomplete = false;
+        let mut items = Vec::new();
+        for (key, from, completion) in lists {
+            incomplete |= completion.incomplete;
+            let source = (key, from);
+            let usable = (completion.items.into_iter())
+                .filter(|item| item.insert_text_format != Some(2))
+                .filter_map(|item| converted(item, &text, from, encoding))
+                .map(|item| (item, source.clone()));
+            items.extend(usable);
+        }
+        items.sort_by(|(a, _), (b, _)| order(a).cmp(order(b)));
+        let (items, sources): (Vec<_>, Vec<_>) = items.into_iter().unzip();
+        let filters = items
             .iter()
             .map(|item| {
                 item.filter_text
@@ -363,9 +381,10 @@ impl App {
             cursor,
             text,
             encoding,
-            incomplete: completion.incomplete,
-            resolved: vec![false; completion.items.len()],
-            items: completion.items,
+            incomplete,
+            resolved: vec![false; items.len()],
+            items,
+            sources,
             filters,
             serial: self.lsp.completion.serial,
         });
@@ -415,6 +434,9 @@ impl App {
         else {
             return;
         };
+        let Some(source) = list.sources.get(index).cloned() else {
+            return;
+        };
         let Some(item) = list.items.into_iter().nth(index) else {
             return;
         };
@@ -424,12 +446,11 @@ impl App {
             encoding: list.encoding,
             extra,
         };
-        let resolve = self.lsp_caps().is_some_and(|caps| {
-            caps.completion
-                .as_ref()
-                .is_some_and(|options| options.resolve)
-        }) && item.additional_text_edits.is_empty();
-        let request = resolve.then(|| Request::Resolve(Box::new(item.clone())));
+        let resolve = self.lsp_server_resolves(&source.0) && item.additional_text_edits.is_empty();
+        // 候选已换算为列表的编码，补充时按服务器自己的编码发回。
+        let request = resolve
+            .then(|| converted(item.clone(), &origin.text, origin.encoding, source.1))
+            .flatten();
         let Some((accepted, span, applied)) = self.apply_lsp_completion(&origin, cursor, item)
         else {
             return;
@@ -443,8 +464,9 @@ impl App {
                 span,
                 applied,
             };
-            self.request_lsp(Feature::ResolveCompletion(Box::new(resolving)), |_, _| {
-                Some(request)
+            let feature = Feature::ResolveCompletion(Box::new(resolving));
+            self.request_lsp_to(cursor.doc, source.0, feature, move |_, _| {
+                Some(Request::Resolve(Box::new(request.clone())))
             });
         }
     }
@@ -529,12 +551,14 @@ impl App {
     pub(super) fn lsp_completion_resolved(
         &mut self,
         resolving: Resolving,
+        from: PositionEncoding,
         item: CompletionItem,
     ) -> Option<()> {
         if item.additional_text_edits.is_empty() {
             return None;
         }
         let encoding = resolving.origin.encoding;
+        let item = converted(item, &resolving.origin.text, from, encoding)?;
         let doc = self.editor.document_mut(resolving.doc).filter(|doc| {
             doc.lsp_attached()
                 && doc.readonly_reason().is_none()
@@ -575,6 +599,34 @@ impl App {
         self.request_redraw();
         Some(())
     }
+}
+
+/// 把候选 `item` 中按编码 `from` 给出的范围改写为编码 `to` 的写法；范围不在请求时的文本 `text`
+/// 中时返回 `None`。
+fn converted(
+    mut item: CompletionItem,
+    text: &Rope,
+    from: PositionEncoding,
+    to: PositionEncoding,
+) -> Option<CompletionItem> {
+    if from == to {
+        return Some(item);
+    }
+    let convert = |range| from.convert(text, range, to);
+    match &mut item.text_edit {
+        Some(CompletionEdit::Replace(edit)) => edit.range = convert(edit.range)?,
+        Some(CompletionEdit::InsertReplace {
+            insert, replace, ..
+        }) => {
+            *insert = convert(*insert)?;
+            *replace = convert(*replace)?;
+        }
+        None => {}
+    }
+    for edit in &mut item.additional_text_edits {
+        edit.range = convert(edit.range)?;
+    }
+    Some(item)
 }
 
 /// 把文本中的字符范围换算为协议编辑。
