@@ -479,17 +479,6 @@ void OnSurfaceHideCB(OH_NativeXComponent *component, void *window)
 // 呈现回调（winc-app 线程调用，render_bridge.h v6 契约）
 // ---------------------------------------------------------------------------
 
-// TEMP-DIAG: 静默失败路径的阶段日志（模拟器 x86_64 黑屏排查，验收后移除）
-static void LogPresentFail(const char *stage, int32_t code)
-{
-    static std::atomic<uint64_t> s_logged{0};
-    const uint64_t n = s_logged.fetch_add(1, std::memory_order_relaxed);
-    if (n < 3 || n % 120 == 0) {
-        OH_LOG_WARN(LOG_APP, "present fail at %{public}s #%{public}llu code=%{public}d", stage,
-                    static_cast<unsigned long long>(n), static_cast<int>(code));
-    }
-}
-
 extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint32_t height)
 {
     if (pixels == nullptr || width == 0 || height == 0) {
@@ -508,8 +497,6 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     OHNativeWindow *window = g_window;
     if (window == nullptr) {
         g_presentFail.fetch_add(1, std::memory_order_relaxed);
-        // TEMP-DIAG: 一次性记录失败阶段（模拟器 x86_64 黑屏排查，验收后移除）
-        LogPresentFail("no-window", -1);
         return 1;
     }
     // surface 变化（全屏切换 → buffer 队列重建）后，统一失效映射缓存
@@ -522,8 +509,6 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     int32_t ret = OH_NativeWindow_NativeWindowRequestBuffer(window, &buffer, &fenceFd);
     if (ret != 0 || buffer == nullptr) {
         g_presentFail.fetch_add(1, std::memory_order_relaxed);
-        // TEMP-DIAG
-        LogPresentFail("request-buffer", ret);
         return 1;
     }
 
@@ -550,8 +535,6 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
             close(fenceFd);
         }
         OH_NativeWindow_NativeWindowAbortBuffer(window, buffer);
-        // TEMP-DIAG
-        LogPresentFail("map-buffer", 0);
         return 1;
     }
 
@@ -578,12 +561,6 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     OH_NativeWindow_NativeWindowFlushBuffer(window, buffer, fenceFd, region);
 
     const uint64_t n = g_presentCount.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (n <= 3) {
-        // TEMP-DIAG: 前几帧确认成功上屏（验收后移除）
-        OH_LOG_INFO(LOG_APP, "present #%{public}llu ok %{public}ux%{public}u -> %{public}dx%{public}d stride=%{public}d",
-                    static_cast<unsigned long long>(n), width, height, mapped->width, mapped->height,
-                    static_cast<int>(mapped->strideBytes));
-    }
     if (n % 240 == 0) {
         OH_LOG_INFO(LOG_APP, "presented %{public}llu frames (fail=%{public}llu)", static_cast<unsigned long long>(n),
                     static_cast<unsigned long long>(g_presentFail.load()));
