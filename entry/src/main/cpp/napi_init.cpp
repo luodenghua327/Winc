@@ -1,12 +1,11 @@
 /*
- * napi_init.cpp — libentry.so 的 NAPI 模块入口（P1）。
- * 导出：startApp(density, filesDir) / stopApp() / appRunning() / getVersion() /
- *       setStartupFolder(path) / takePickRequest() / pickResult(path|null) / pickFailed(message) /
- *       fsProbe(path)（T017 诊断：stat + read_dir）/ activateUri(uri)（T016/T017）/
- *       imeAllowed() / takeImeCursorArea()（T024 IME 桥轮询）/
- *       imeCommit(text) / imeDeleteLeft(count)（T024 框架通道回向注入）/
- *       dragHover(x, y) / dragLeave() / dragDrop(paths, x, y)（P4-B 拖放桥转发）。
- * XComponent 回调注册委托给 xcomp.cpp；Rust 调用见 render_bridge.h（v10）。
+ * napi_init.cpp — ArkTS ↔ native 桥（libentry.so 注册模块）。
+ *
+ * ABI v11（P4-A multiton）：实例级导出全部带 `slot` 首参（number，0..7）——
+ * 槽位由 xcomp.cpp 槽表在 XComponent 注册时分配（WincRegisterXComponent 返回
+ * 值），ArkTS 侧 Step 1 恒传 0（单实例），Step 3 起 EntryAbility 分配/传递。
+ * 新增 releaseSlot(slot)：显式释放槽位（onDestroy 调用）。
+ * fsProbe/activateUri 为进程级诊断，不带 slot。
  */
 #include "napi/native_api.h"
 
@@ -31,67 +30,101 @@
 #define LOG_TAG "winc.p1"
 
 /*
- * startApp(density: number, filesDir: string) -> number
- * - density：display.densityPixels（鼠标 vp 坐标 → 物理像素换算）
- * - filesDir：ArkTS context.filesDir（作为 HOME：配置/状态/最近列表落应用沙箱）
- * 启动时序（render_bridge.h v5）：set_env → set_present_fn → start_app
- * 返回 0 = 已启动/运行中；1 = winc-app 线程已结束；2 = 派生失败；100+ = 参数错误
+ * 启动真实 winc-app（P4-A v11：slot 首参）。
+ * 返回 0 = 已启动/运行中；1 = winc-app 线程已结束；2 = 派生失败；
+ * 3 = 槽位暂不支持（Step 1 仅 slot 0）；100+ = 参数错误
  */
 static napi_value StartApp(napi_env env, napi_callback_info info)
 {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr};
+    size_t argc = 3;
+    napi_value args[3] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 2) {
-        napi_throw_error(env, nullptr, "startApp requires 2 arguments (density, filesDir)");
+    if (argc < 3) {
+        napi_throw_error(env, nullptr, "startApp requires 3 arguments (slot, density, filesDir)");
+        return nullptr;
+    }
+
+    uint32_t slot = 0;
+    if (napi_get_value_uint32(env, args[0], &slot) != napi_ok) {
+        napi_throw_error(env, nullptr, "startApp: slot must be a number (0..7)");
         return nullptr;
     }
 
     double density = 1.0;
-    if (napi_get_value_double(env, args[0], &density) != napi_ok || density <= 0.0) {
+    if (napi_get_value_double(env, args[1], &density) != napi_ok || density <= 0.0) {
         napi_throw_error(env, nullptr, "startApp: density must be a positive number");
         return nullptr;
     }
 
     char filesDir[4096] = {0};
     size_t len = 0;
-    if (napi_get_value_string_utf8(env, args[1], filesDir, sizeof(filesDir), &len) != napi_ok || len == 0) {
+    if (napi_get_value_string_utf8(env, args[2], filesDir, sizeof(filesDir), &len) != napi_ok ||
+        len == 0) {
         napi_throw_error(env, nullptr, "startApp: filesDir must be a non-empty string");
         return nullptr;
     }
 
-    WincSetScale(density);
+    WincSetScale(slot, density);
     // HOME 落应用沙箱 filesDir：winc-config 的配置/状态/备份都在其下
     winc_ohos_set_env("HOME", filesDir);
-    // 整帧呈现回调（xcomp.cpp）：draw() 快照 → OHNativeWindow
+    // 整帧呈现回调（xcomp.cpp）：draw() 快照 → OHNativeWindow（v11：slot 首参）
     winc_ohos_set_present_fn(WincPresentFrame);
-    const int32_t status = winc_ohos_start_app();
-    OH_LOG_INFO(LOG_APP, "startApp density=%{public}.2f filesDir=%{public}s status=%{public}d", density, filesDir,
-                status);
+    const int32_t status = winc_ohos_start_app(slot);
+    OH_LOG_INFO(LOG_APP,
+                "startApp slot=%{public}u density=%{public}.2f filesDir=%{public}s status=%{public}d",
+                slot, density, filesDir, status);
 
     napi_value result = nullptr;
     napi_create_int32(env, status, &result);
     return result;
 }
 
-/* stopApp() -> number：请求关闭（注入 CloseRequested，winc-app 关闭全部窗口后事件循环自然退出） */
+/*
+ * slot 首参解析（v11 实例级导出通用）：非法（非 number）抛错返回 false。
+ */
+static bool ParseSlot(napi_env env, napi_value value, uint32_t *slot)
+{
+    if (napi_get_value_uint32(env, value, slot) != napi_ok) {
+        napi_throw_error(env, nullptr, "slot must be a number (0..7)");
+        return false;
+    }
+    return true;
+}
+
+/* stopApp(slot) -> number：请求关闭（注入 CloseRequested，winc-app 关闭全部窗口后
+ * 事件循环自然退出）；返回当前是否仍在运行 */
 static napi_value StopApp(napi_env env, napi_callback_info info)
 {
-    winc_ohos_close_requested();
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
+    winc_ohos_close_requested(slot);
     napi_value result = nullptr;
-    napi_create_uint32(env, winc_ohos_app_running(), &result);
+    napi_create_uint32(env, winc_ohos_app_running(slot), &result);
     return result;
 }
 
-/* appRunning() -> boolean：winc-app 线程判活（诊断/看门） */
+/* appRunning(slot) -> boolean：winc-app 线程判活（诊断/看门） */
 static napi_value AppRunning(napi_env env, napi_callback_info info)
 {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     napi_value result = nullptr;
-    napi_get_boolean(env, winc_ohos_app_running() != 0, &result);
+    napi_get_boolean(env, winc_ohos_app_running(slot) != 0, &result);
     return result;
 }
 
-/* getVersion() -> WincStatusInfo */
+/* getVersion() -> WincStatusInfo：诊断聚合（v11 版本号；running/imeAllowed
+ * 按 slot 0 查询——Step 1 单实例，Step 3 起由实例各自的轮询导出承载） */
 static napi_value GetVersion(napi_env env, napi_callback_info info)
 {
     napi_value result = nullptr;
@@ -102,11 +135,11 @@ static napi_value GetVersion(napi_env env, napi_callback_info info)
     napi_set_named_property(env, result, "version", version);
 
     napi_value running = nullptr;
-    napi_get_boolean(env, winc_ohos_app_running() != 0, &running);
+    napi_get_boolean(env, winc_ohos_app_running(0) != 0, &running);
     napi_set_named_property(env, result, "running", running);
 
     napi_value imeAllowed = nullptr;
-    napi_get_boolean(env, winc_ohos_ime_allowed() != 0, &imeAllowed);
+    napi_get_boolean(env, winc_ohos_ime_allowed(0) != 0, &imeAllowed);
     napi_set_named_property(env, result, "imeAllowed", imeAllowed);
 
     return result;
@@ -214,37 +247,46 @@ static napi_value Int32Value(napi_env env, int32_t value)
     return result;
 }
 
-/* setStartupFolder(path: string) -> number：最近授权工作区（T016，须在 startApp 之前调用） */
+/* setStartupFolder(slot, path: string) -> number：最近授权工作区（T016，须在
+ * startApp 之前调用） */
 static napi_value SetStartupFolder(napi_env env, napi_callback_info info)
 {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc < 1) {
-        napi_throw_error(env, nullptr, "setStartupFolder requires 1 argument (path)");
+    uint32_t slot = 0;
+    if (argc < 2 || !ParseSlot(env, args[0], &slot)) {
         return nullptr;
     }
     char path[4096] = {0};
     size_t len = 0;
-    if (napi_get_value_string_utf8(env, args[0], path, sizeof(path), &len) != napi_ok) {
+    if (napi_get_value_string_utf8(env, args[1], path, sizeof(path), &len) != napi_ok) {
         napi_throw_error(env, nullptr, "setStartupFolder: path must be a string");
         return nullptr;
     }
-    const int32_t status = winc_ohos_set_startup_folder(len > 0 ? path : nullptr);
-    OH_LOG_INFO(LOG_APP, "setStartupFolder path=%{public}s status=%{public}d", path, status);
+    const int32_t status = winc_ohos_set_startup_folder(slot, len > 0 ? path : nullptr);
+    OH_LOG_INFO(LOG_APP, "setStartupFolder slot=%{public}u path=%{public}s status=%{public}d", slot, path,
+                status);
     return Int32Value(env, status);
 }
 
 /*
- * takePickRequest() -> WincPickRequest | null
+ * takePickRequest(slot) -> WincPickRequest | null
  * - panel: 0=选文件 1=选目录 2=保存；name: 保存面板的建议文件名
  * - null = 无待处理请求（ArkTS 定时轮询，~300ms）
  */
 static napi_value TakePickRequest(napi_env env, napi_callback_info info)
 {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     uint32_t panel = 0;
     char name[4096] = {0};
-    if (winc_ohos_take_pick_request(&panel, name, sizeof(name)) == 0) {
+    if (winc_ohos_take_pick_request(slot, &panel, name, sizeof(name)) == 0) {
         napi_value result = nullptr;
         napi_get_null(env, &result);
         return result;
@@ -261,18 +303,22 @@ static napi_value TakePickRequest(napi_env env, napi_callback_info info)
 }
 
 /*
- * pickResult(path: string | null) -> number：回投选择结果。
+ * pickResult(slot, path: string | null) -> number：回投选择结果。
  * - path = fileUri.FileUri(uri).path 转出的真实路径；null/空串 = 用户取消
  */
 static napi_value PickResult(napi_env env, napi_callback_info info)
 {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 2 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
 
     napi_valuetype type = napi_undefined;
-    const bool hasPath = argc >= 1 && napi_typeof(env, args[0], &type) == napi_ok && type == napi_string;
-    if (argc >= 1 && !hasPath) {
+    const bool hasPath = napi_typeof(env, args[1], &type) == napi_ok && type == napi_string;
+    if (!hasPath) {
         // 有参数但不是 string/null/undefined：参数错误（null/undefined 走取消）
         if (type != napi_null && type != napi_undefined) {
             napi_throw_error(env, nullptr, "pickResult: path must be a string or null");
@@ -280,38 +326,40 @@ static napi_value PickResult(napi_env env, napi_callback_info info)
         }
     }
     if (!hasPath) {
-        winc_ohos_pick_result(nullptr);
+        winc_ohos_pick_result(slot, nullptr);
         return Int32Value(env, 0);
     }
     char path[4096] = {0};
-    if (napi_get_value_string_utf8(env, args[0], path, sizeof(path), nullptr) != napi_ok) {
+    if (napi_get_value_string_utf8(env, args[1], path, sizeof(path), nullptr) != napi_ok) {
         // 读不出字符串按取消处理，保证回投必达（请求不能悬空）
-        winc_ohos_pick_result(nullptr);
+        winc_ohos_pick_result(slot, nullptr);
         return Int32Value(env, 0);
     }
-    OH_LOG_INFO(LOG_APP, "pickResult path=%{public}s", path);
-    winc_ohos_pick_result(path);
+    OH_LOG_INFO(LOG_APP, "pickResult slot=%{public}u path=%{public}s", slot, path);
+    winc_ohos_pick_result(slot, path);
     return Int32Value(env, 0);
 }
 
-/* pickFailed(message: string) -> number：回投失败与原因（Picker 异常/降级路径） */
+/* pickFailed(slot, message: string) -> number：回投失败与原因（Picker 异常/降级路径） */
 static napi_value PickFailed(napi_env env, napi_callback_info info)
 {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 2 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
 
     char message[4096] = {0};
-    if (argc >= 1) {
-        napi_valuetype type = napi_undefined;
-        if (napi_typeof(env, args[0], &type) != napi_ok || type != napi_string) {
-            napi_throw_error(env, nullptr, "pickFailed: message must be a string");
-            return nullptr;
-        }
-        napi_get_value_string_utf8(env, args[0], message, sizeof(message), nullptr);
+    napi_valuetype type = napi_undefined;
+    if (napi_typeof(env, args[1], &type) != napi_ok || type != napi_string) {
+        napi_throw_error(env, nullptr, "pickFailed: message must be a string");
+        return nullptr;
     }
-    OH_LOG_INFO(LOG_APP, "pickFailed message=%{public}s", message);
-    winc_ohos_pick_failed(message);
+    napi_get_value_string_utf8(env, args[1], message, sizeof(message), nullptr);
+    OH_LOG_INFO(LOG_APP, "pickFailed slot=%{public}u message=%{public}s", slot, message);
+    winc_ohos_pick_failed(slot, message);
     return Int32Value(env, 0);
 }
 
@@ -320,21 +368,29 @@ static napi_value PickFailed(napi_env env, napi_callback_info info)
  */
 
 /*
- * takeOpenRequest() -> WincOpenRequest | null
+ * takeOpenRequest(slot) -> WincOpenRequest | null
  * - kind: 0=链接（openLink/默认应用） 1=文件（viewData 默认应用） 2=定位（文件管理器）
  * - target: URL 或本地路径（定位时为原文件路径，父目录由 ArkTS 推导）
  * - null = 无待处理请求（ArkTS 定时轮询，~300ms；一次一条，取出即消费）
  */
 static napi_value TakeOpenRequest(napi_env env, napi_callback_info info)
 {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     uint32_t kind = 0;
     char target[4096] = {0};
-    if (winc_ohos_take_open_request(&kind, target, sizeof(target)) == 0) {
+    if (winc_ohos_take_open_request(slot, &kind, target, sizeof(target)) == 0) {
         napi_value result = nullptr;
         napi_get_null(env, &result);
         return result;
     }
-    OH_LOG_INFO(LOG_APP, "takeOpenRequest kind=%{public}u target=%{public}s", kind, target);
+    OH_LOG_INFO(LOG_APP, "takeOpenRequest slot=%{public}u kind=%{public}u target=%{public}s", slot, kind,
+                target);
     napi_value result = nullptr;
     napi_create_object(env, &result);
     napi_value kindValue = nullptr;
@@ -348,17 +404,24 @@ static napi_value TakeOpenRequest(napi_env env, napi_callback_info info)
 
 /* ===================== IME 桥（US5，T024） ===================== */
 
-/* imeAllowed() -> boolean：winc-app 当前是否允许 IME 输入（takes_text 门控）。
+/* imeAllowed(slot) -> boolean：winc-app 当前是否允许 IME 输入（takes_text 门控）。
  * ArkTS ~250ms 轮询：true 且未挂载 → attach；false 且已挂载 → detach。 */
 static napi_value ImeAllowed(napi_env env, napi_callback_info info)
 {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     napi_value result = nullptr;
-    napi_get_boolean(env, winc_ohos_ime_allowed() != 0, &result);
+    napi_get_boolean(env, winc_ohos_ime_allowed(slot) != 0, &result);
     return result;
 }
 
 /*
- * takeImeCursorArea() -> [x, y, w, h] | null：一次性取走 winc-app 经
+ * takeImeCursorArea(slot) -> [x, y, w, h] | null：一次性取走 winc-app 经
  * Window::set_ime_cursor_area 上报的光标区（窗口相对物理像素）；
  * null = 自上次消费后无新上报（winc 侧按区域变化去重）。
  * ArkTS 叠加窗口偏移（windowProperties.rect）换算 CursorInfo
@@ -366,8 +429,15 @@ static napi_value ImeAllowed(napi_env env, napi_callback_info info)
  */
 static napi_value TakeImeCursorArea(napi_env env, napi_callback_info info)
 {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     double area[4] = {0.0, 0.0, 0.0, 0.0};
-    if (winc_ohos_take_ime_cursor_area(area) == 0) {
+    if (winc_ohos_take_ime_cursor_area(slot, area) == 0) {
         napi_value result = nullptr;
         napi_get_null(env, &result);
         return result;
@@ -383,56 +453,71 @@ static napi_value TakeImeCursorArea(napi_env env, napi_callback_info info)
 }
 
 /*
- * imeCommit(text: string) -> number：框架通道 on('insertText') 提交文本 →
+ * imeCommit(slot, text: string) -> number：框架通道 on('insertText') 提交文本 →
  * Ime::Commit 喂 winc-app 既有插入路径。返回 1 = 已注入。
  */
 static napi_value ImeCommit(napi_env env, napi_callback_info info)
 {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 2 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     char text[4096] = {0};
     size_t len = 0;
-    if (argc < 1 || napi_get_value_string_utf8(env, args[0], text, sizeof(text), &len) != napi_ok) {
+    if (napi_get_value_string_utf8(env, args[1], text, sizeof(text), &len) != napi_ok) {
         napi_throw_error(env, nullptr, "imeCommit requires 1 string argument");
         return nullptr;
     }
-    OH_LOG_INFO(LOG_APP, "imeCommit text=[%{public}s] len=%{public}zu", text, len);
+    OH_LOG_INFO(LOG_APP, "imeCommit slot=%{public}u text=[%{public}s] len=%{public}zu", slot, text, len);
     napi_value result = nullptr;
-    napi_create_uint32(env, winc_ohos_ime_commit(text), &result);
+    napi_create_uint32(env, winc_ohos_ime_commit(slot, text), &result);
     return result;
 }
 
 /*
- * imeDeleteLeft(count: number) -> number：框架通道 on('deleteLeft') 退格 →
+ * imeDeleteLeft(slot, count: number) -> number：框架通道 on('deleteLeft') 退格 →
  * 合成 BACKSPACE 键对（每字符一对按下/抬起）走 winc-app 既有退格路径。
  */
 static napi_value ImeDeleteLeft(napi_env env, napi_callback_info info)
 {
-    size_t argc = 1;
-    napi_value args[1] = {nullptr};
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 2 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     int32_t count = 0;
-    if (argc < 1 || napi_get_value_int32(env, args[0], &count) != napi_ok || count <= 0) {
+    if (napi_get_value_int32(env, args[1], &count) != napi_ok || count <= 0) {
         napi_throw_error(env, nullptr, "imeDeleteLeft requires 1 positive number argument");
         return nullptr;
     }
-    OH_LOG_INFO(LOG_APP, "imeDeleteLeft count=%{public}d", count);
-    winc_ohos_ime_delete_left(static_cast<uint32_t>(count));
+    OH_LOG_INFO(LOG_APP, "imeDeleteLeft slot=%{public}u count=%{public}d", slot, count);
+    winc_ohos_ime_delete_left(slot, static_cast<uint32_t>(count));
     napi_value result = nullptr;
     napi_create_uint32(env, 0, &result);
     return result;
 }
 
 /*
- * imeEnter() -> number：框架通道 on('sendFunctionKey') 回车（T027）——框架在
+ * imeEnter(slot) -> number：框架通道 on('sendFunctionKey') 回车（T027）——框架在
  * 输入连接存活时吞掉硬件回车并以功能键回调转投；合成 ENTER（2054）键对走
  * winc-app 既有回车路径（palette 执行 / 搜索对话框运行 / 编辑器换行）。
  */
 static napi_value ImeEnter(napi_env env, napi_callback_info info)
 {
-    OH_LOG_INFO(LOG_APP, "imeEnter");
-    winc_ohos_ime_enter();
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
+    OH_LOG_INFO(LOG_APP, "imeEnter slot=%{public}u", slot);
+    winc_ohos_ime_enter(slot);
     napi_value result = nullptr;
     napi_create_uint32(env, 0, &result);
     return result;
@@ -445,46 +530,57 @@ static napi_value ImeEnter(napi_env env, napi_callback_info info)
  * native createNode 节点可注册），native 直连路线不可行。改走 ArkTS 通用拖放
  * 事件桥：Index.ets XComponent 挂 onDragEnter/Move/Leave/onDrop，ArkTS 侧解析
  * UDMF（unifiedDataChannel + fileUri.FileUri(uri).path），经下列导出转发进
- * Rust（winc_ohos_drag_*，ABI v10）。坐标为物理像素窗口相对坐标（ArkTS 侧
- * vp 已乘 density）。
+ * Rust（winc_ohos_drag_*，ABI v11 带 slot）。坐标为物理像素窗口相对坐标
+ * （ArkTS 侧 vp 已乘 density）。
  */
 
 /*
- * dragHover(x: number, y: number) -> number：拖入物经过窗口（onDragEnter/
+ * dragHover(slot, x: number, y: number) -> number：拖入物经过窗口（onDragEnter/
  * onDragMove）转发。Rust 侧合成 CursorMoved（拖拽期间系统停发真实鼠标事件，
  * 持续刷新 winc-app pointer.mouse——ohos drop_point() 回退数据源）+
  * HoveredFile（开启 file_drop 的 60Hz 落点跟踪）。
  */
 static napi_value DragHover(napi_env env, napi_callback_info info)
 {
-    size_t argc = 2;
-    napi_value args[2] = {nullptr};
+    size_t argc = 3;
+    napi_value args[3] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    double x = 0.0;
-    double y = 0.0;
-    if (argc < 2 || napi_get_value_double(env, args[0], &x) != napi_ok ||
-        napi_get_value_double(env, args[1], &y) != napi_ok) {
-        napi_throw_error(env, nullptr, "dragHover requires 2 number arguments (x, y)");
+    uint32_t slot = 0;
+    if (argc < 3 || !ParseSlot(env, args[0], &slot)) {
         return nullptr;
     }
-    winc_ohos_drag_hover(x, y);
+    double x = 0.0;
+    double y = 0.0;
+    if (napi_get_value_double(env, args[1], &x) != napi_ok ||
+        napi_get_value_double(env, args[2], &y) != napi_ok) {
+        napi_throw_error(env, nullptr, "dragHover requires (slot, x: number, y: number)");
+        return nullptr;
+    }
+    winc_ohos_drag_hover(slot, x, y);
     napi_value result = nullptr;
     napi_create_uint32(env, 0, &result);
     return result;
 }
 
-/* dragLeave() -> number：拖入物离开窗口/拖拽取消（onDragLeave；接收方无
+/* dragLeave(slot) -> number：拖入物离开窗口/拖拽取消（onDragLeave；接收方无
  * onDragEnd）→ HoveredFileCancelled，落点高亮消失。 */
 static napi_value DragLeave(napi_env env, napi_callback_info info)
 {
-    winc_ohos_drag_leave();
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
+    winc_ohos_drag_leave(slot);
     napi_value result = nullptr;
     napi_create_uint32(env, 0, &result);
     return result;
 }
 
 /*
- * dragDrop(paths: string[], x: number, y: number) -> number：拖入物松手
+ * dragDrop(slot, paths: string[], x: number, y: number) -> number：拖入物松手
  * （onDrop）转发。paths 为 UDMF 记录反解出的真实路径（ArkTS 侧
  * fileUri.FileUri(uri).path）。Rust 侧先合成 CursorMoved（松手坐标先进
  * pointer.mouse，逐 path 的 DroppedFile 落点精确）再逐 path 发 DroppedFile
@@ -492,26 +588,30 @@ static napi_value DragLeave(napi_env env, napi_callback_info info)
  */
 static napi_value DragDrop(napi_env env, napi_callback_info info)
 {
-    size_t argc = 3;
-    napi_value args[3] = {nullptr};
+    size_t argc = 4;
+    napi_value args[4] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 4 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
     double x = 0.0;
     double y = 0.0;
     bool isArray = false;
-    if (argc < 3 || napi_get_value_double(env, args[1], &x) != napi_ok ||
-        napi_get_value_double(env, args[2], &y) != napi_ok ||
-        napi_is_array(env, args[0], &isArray) != napi_ok || !isArray) {
-        napi_throw_error(env, nullptr, "dragDrop requires (paths: string[], x: number, y: number)");
+    if (napi_get_value_double(env, args[2], &x) != napi_ok ||
+        napi_get_value_double(env, args[3], &y) != napi_ok ||
+        napi_is_array(env, args[1], &isArray) != napi_ok || !isArray) {
+        napi_throw_error(env, nullptr, "dragDrop requires (slot, paths: string[], x: number, y: number)");
         return nullptr;
     }
     uint32_t count = 0;
-    napi_get_array_length(env, args[0], &count);
+    napi_get_array_length(env, args[1], &count);
     std::vector<std::string> storage;
     storage.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
         napi_value item = nullptr;
         size_t len = 0;
-        if (napi_get_element(env, args[0], i, &item) != napi_ok ||
+        if (napi_get_element(env, args[1], i, &item) != napi_ok ||
             napi_get_value_string_utf8(env, item, nullptr, 0, &len) != napi_ok) {
             continue; // 单条读不出（非 string 等）跳过，不阻断整批
         }
@@ -524,17 +624,44 @@ static napi_value DragDrop(napi_env env, napi_callback_info info)
     for (const std::string &path : storage) {
         pointers.push_back(path.c_str());
     }
-    OH_LOG_INFO(LOG_APP, "dragDrop count=%{public}zu x=%{public}.1f y=%{public}.1f", pointers.size(), x, y);
-    winc_ohos_drag_drop(x, y, pointers.data(), static_cast<uint32_t>(pointers.size()));
+    OH_LOG_INFO(LOG_APP, "dragDrop slot=%{public}u count=%{public}zu x=%{public}.1f y=%{public}.1f", slot,
+                pointers.size(), x, y);
+    winc_ohos_drag_drop(slot, x, y, pointers.data(), static_cast<uint32_t>(pointers.size()));
     napi_value result = nullptr;
     napi_create_uint32(env, 0, &result);
+    return result;
+}
+
+/*
+ * ===================== 实例槽管理（P4-A multiton，v11） =====================
+ */
+
+/*
+ * releaseSlot(slot) -> number：显式释放 xcomp.cpp 槽表的实例槽（ArkTS
+ * onDestroy 调用）。清路由键（component 指针）与该槽 surface/输入状态；
+ * 重复释放幂等。返回 0 = 已释放/本就空闲；1 = slot 越界。
+ */
+static napi_value ReleaseSlot(napi_env env, napi_callback_info info)
+{
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    uint32_t slot = 0;
+    if (argc < 1 || !ParseSlot(env, args[0], &slot)) {
+        return nullptr;
+    }
+    const uint32_t status = WincReleaseSlot(slot);
+    napi_value result = nullptr;
+    napi_create_uint32(env, status, &result);
     return result;
 }
 
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports)
 {
-    // XComponent(libraryname: "entry") 加载本模块时，exports 上挂有原生组件实例
+    // XComponent(libraryname: "entry") 加载本模块时，exports 上挂有原生组件实例。
+    // multiton：每个 UIAbility 实例的模块 Init 各执行一次，各自分配一个实例槽
+    // （表满拒绝注册，仅日志）。
     napi_value exportInstance = nullptr;
     OH_NativeXComponent *nativeXComponent = nullptr;
     if (napi_get_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ, &exportInstance) == napi_ok &&
@@ -563,6 +690,7 @@ static napi_value Init(napi_env env, napi_value exports)
         {"dragHover", nullptr, DragHover, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dragLeave", nullptr, DragLeave, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dragDrop", nullptr, DragDrop, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"releaseSlot", nullptr, ReleaseSlot, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

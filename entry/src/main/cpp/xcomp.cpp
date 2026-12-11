@@ -1,12 +1,19 @@
 /*
- * xcomp.cpp — XComponent surface 生命周期、输入事件捕获、整帧呈现（P1）。
+ * xcomp.cpp — XComponent surface 生命周期、实例槽表、输入事件捕获、整帧呈现。
  *
  * P0 的 C++ 渲染线程已移除：帧节奏由 Rust 侧 winc-app 事件循环驱动，
  * draw() 经呈现回调（WincPresentFrame）把快照交回本文件上屏。
  *
- * 输入链：OH_NativeXComponent 原生回调（键盘/鼠标/触摸/滚轮）→ render_bridge.h
- * v6 C ABI 注入 → winit OHOS 后端全局事件队列 → winc-app 事件循环。
- * 修饰键位掩码由本文件自跟踪（GetKeyEventModifierKeyStates 位布局无公开文档）。
+ * P4-A multiton（ABI v11）：每个 OH_NativeXComponent 分配一个实例槽
+ * （[0, WINC_MAX_SLOTS)，component 指针即路由键——探针批真机实证
+ * GetXComponentId 跨实例不唯一，不能作路由键，仅留日志）。surface/缓冲映射/
+ * 修饰键自跟踪/鼠标按键/呈现计数全部按槽位隔离；槽位释放在 ArkTS onDestroy
+ * 显式调用（WincReleaseSlot）。表满时新实例拒绝注册（仅日志，不崩溃）。
+ *
+ * 输入链：OH_NativeXComponent 原生回调（键盘/鼠标/触摸/滚轮）→ 槽位路由 →
+ * render_bridge.h v11 C ABI（slot 首参）→ winit OHOS 后端全局事件队列 →
+ * winc-app 事件循环。修饰键位掩码由本文件按槽自跟踪
+ * （GetKeyEventModifierKeyStates 位布局无公开文档）。
  */
 #include "xcomp.h"
 #include "render_bridge.h"
@@ -51,29 +58,82 @@ struct MappedBuffer {
     int32_t strideBytes = 0;
 };
 constexpr int MAX_MAPPED = 8;
-MappedBuffer g_mapped[MAX_MAPPED];
-/* surface 变化（全屏切换等）导致 buffer 队列重建时置位，由下一次呈现调用统一失效缓存，
- * 避免跨线程并发 unmap；缓存条目另持 Reference，重建窗口内旧映射保持有效不崩溃 */
-std::atomic<bool> g_surfaceDirty{false};
 
-std::mutex g_winMutex;
-OHNativeWindow *g_window = nullptr; // g_winMutex 保护
-std::atomic<double> g_scale{1.0};
-std::atomic<uint32_t> g_modifiers{0};
-/* GetKeyEventModifierKeyStates 活性标记：报告过非零值后自愈守卫才启用 */
-std::atomic<bool> g_modifierRawLive{false};
-/* 当前按住的鼠标键位掩码（OH_NATIVEXCOMPONENT_*_BUTTON 布局）；用于把鼠标
- * 按压期间到达触摸回调的合成触摸与真实手指触摸区分开 */
-std::atomic<uint32_t> g_mouseButtons{0};
-std::atomic<uint64_t> g_presentCount{0};
-std::atomic<uint64_t> g_presentFail{0};
+/*
+ * 实例槽（P4-A multiton）：一个注册进来的 OH_NativeXComponent 一份。
+ * 路由键 component 由 g_slotMutex 保护；呈现/surface 状态（window/mapped）由
+ * 每槽 mutex 保护（继承 12-06 退出崩溃修复的全程持锁纪律：销毁回调阻塞至
+ * in-flight 帧完成才清缓存）；输入状态用原子量（高频回调间免锁）。
+ */
+struct InstanceSlot {
+    /* 路由键（g_slotMutex 保护）；空闲槽为 nullptr */
+    OH_NativeXComponent *component = nullptr;
+    /* 呈现互斥（每槽独立，互不阻塞） */
+    std::mutex mutex;
+    /* surface 窗口（mutex 保护） */
+    OHNativeWindow *window = nullptr;
+    /* buffer 映射缓存（mutex 保护） */
+    MappedBuffer mapped[MAX_MAPPED] = {};
+    /* surface 变化（全屏切换等）导致 buffer 队列重建时置位，下一次呈现统一失效缓存 */
+    std::atomic<bool> surfaceDirty{false};
+    /* 缩放系数（display.densityPixels，startApp 设置） */
+    std::atomic<double> scale{1.0};
+    /* 修饰键自跟踪位掩码 */
+    std::atomic<uint32_t> modifiers{0};
+    /* GetKeyEventModifierKeyStates 活性标记：报告过非零值后自愈守卫才启用 */
+    std::atomic<bool> modifierRawLive{false};
+    /* 当前按住的鼠标键位掩码（OH_NATIVEXCOMPONENT_*_BUTTON 布局） */
+    std::atomic<uint32_t> mouseButtons{0};
+    std::atomic<uint64_t> presentCount{0};
+    std::atomic<uint64_t> presentFail{0};
+    /* 限流日志计数（mouse move / 合成触摸丢弃） */
+    std::atomic<uint64_t> moveCount{0};
+    std::atomic<uint64_t> droppedTouch{0};
+};
+
+InstanceSlot g_slots[WINC_MAX_SLOTS];
+/* 槽位分配/释放/路由查找互斥（短临界区，高频回调可承受） */
+std::mutex g_slotMutex;
+/* 未路由回调（槽已释放/表满后仍收到事件）限流日志计数 */
+std::atomic<uint64_t> g_orphanCb{0};
+
+/* 槽下标 → 槽指针；越界返回 nullptr */
+InstanceSlot *SlotAt(uint32_t index)
+{
+    return index < WINC_MAX_SLOTS ? &g_slots[index] : nullptr;
+}
+
+/*
+ * component → 槽下标（路由）。g_slotMutex 下扫描；未注册返回 WINC_MAX_SLOTS。
+ * 槽已释放（ArkTS onDestroy）后到达的迟发回调在此处落空，安全返回。
+ */
+uint32_t SlotIndexOf(const OH_NativeXComponent *component)
+{
+    std::lock_guard<std::mutex> lock(g_slotMutex);
+    for (uint32_t i = 0; i < WINC_MAX_SLOTS; i++) {
+        if (g_slots[i].component != nullptr && g_slots[i].component == component) {
+            return i;
+        }
+    }
+    return WINC_MAX_SLOTS;
+}
+
+/* 未路由回调统一限流日志 */
+void LogOrphanCallback(const char *what)
+{
+    const uint64_t n = g_orphanCb.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 5 || n % 120 == 0) {
+        OH_LOG_WARN(LOG_APP, "orphan callback %{public}s #%{public}llu (slot released/table full)",
+                    what, static_cast<unsigned long long>(n));
+    }
+}
 
 /* 找到或新映射一块 window buffer；失败返回 nullptr */
-MappedBuffer *FindOrMapBuffer(OHNativeWindowBuffer *key)
+MappedBuffer *FindOrMapBuffer(InstanceSlot *slot, OHNativeWindowBuffer *key)
 {
     for (int i = 0; i < MAX_MAPPED; i++) {
-        if (g_mapped[i].key == key && g_mapped[i].virAddr != nullptr) {
-            return &g_mapped[i];
+        if (slot->mapped[i].key == key && slot->mapped[i].virAddr != nullptr) {
+            return &slot->mapped[i];
         }
     }
     OH_NativeBuffer *nativeBuffer = nullptr;
@@ -95,9 +155,9 @@ MappedBuffer *FindOrMapBuffer(OHNativeWindowBuffer *key)
     OH_NativeBuffer_Config config = {};
     OH_NativeBuffer_GetConfig(nativeBuffer, &config);
     for (int i = 0; i < MAX_MAPPED; i++) {
-        if (g_mapped[i].key == nullptr) {
-            g_mapped[i] = {key, nativeBuffer, virAddr, config.width, config.height, config.stride};
-            return &g_mapped[i];
+        if (slot->mapped[i].key == nullptr) {
+            slot->mapped[i] = {key, nativeBuffer, virAddr, config.width, config.height, config.stride};
+            return &slot->mapped[i];
         }
     }
     OH_LOG_WARN(LOG_APP, "mapped cache full");
@@ -106,13 +166,13 @@ MappedBuffer *FindOrMapBuffer(OHNativeWindowBuffer *key)
     return nullptr;
 }
 
-void UnmapAllBuffers()
+void UnmapAllBuffers(InstanceSlot *slot)
 {
     for (int i = 0; i < MAX_MAPPED; i++) {
-        if (g_mapped[i].key != nullptr) {
-            OH_NativeBuffer_Unmap(g_mapped[i].nativeBuffer);
-            OH_NativeBuffer_Unreference(g_mapped[i].nativeBuffer);
-            g_mapped[i] = {};
+        if (slot->mapped[i].key != nullptr) {
+            OH_NativeBuffer_Unmap(slot->mapped[i].nativeBuffer);
+            OH_NativeBuffer_Unreference(slot->mapped[i].nativeBuffer);
+            slot->mapped[i] = {};
         }
     }
 }
@@ -123,8 +183,16 @@ void UnmapAllBuffers()
 
 void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window)
 {
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("surface-created");
+        return;
+    }
+    /* P4-A 探针批实证：idSize 为容量语义（传 sizeof 才能取回 id；传 0 恒空串）。
+     * id 跨 multiton 实例不唯一（两实例主面同为 winc_surface），仅作日志。 */
     char id[OH_XCOMPONENT_ID_LEN_MAX + 1] = {0};
-    uint64_t idSize = 0;
+    uint64_t idSize = sizeof(id);
     OH_NativeXComponent_GetXComponentId(component, id, &idSize);
 
     OHNativeWindow *nw = static_cast<OHNativeWindow *>(window);
@@ -137,45 +205,58 @@ void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window)
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
 
     {
-        std::lock_guard<std::mutex> lock(g_winMutex);
-        g_window = nw;
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        slot->window = nw;
     }
-    g_surfaceDirty.store(true, std::memory_order_release);
-    winc_ohos_attach_window(nw, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
-                            g_scale.load(std::memory_order_relaxed));
+    slot->surfaceDirty.store(true, std::memory_order_release);
+    winc_ohos_attach_window(slotIdx, nw, static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                            slot->scale.load(std::memory_order_relaxed));
     OH_LOG_INFO(LOG_APP,
-                "surface created id=%{public}s %{public}llux%{public}llu scale=%{public}.2f setFormat ret=%{public}d",
-                id, static_cast<unsigned long long>(width), static_cast<unsigned long long>(height),
-                g_scale.load(std::memory_order_relaxed), ret);
+                "surface created slot=%{public}u id=%{public}s %{public}llux%{public}llu scale=%{public}.2f"
+                " setFormat ret=%{public}d",
+                slotIdx, id, static_cast<unsigned long long>(width),
+                static_cast<unsigned long long>(height), slot->scale.load(std::memory_order_relaxed), ret);
 }
 
 void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window)
 {
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("surface-changed");
+        return;
+    }
     uint64_t width = 0;
     uint64_t height = 0;
     if (OH_NativeXComponent_GetXComponentSize(component, window, &width, &height) != 0) {
         return;
     }
     // 队列可能重建（全屏切换）：置脏标志，下一次呈现统一 unmap
-    g_surfaceDirty.store(true, std::memory_order_release);
-    winc_ohos_surface_changed(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
-    OH_LOG_INFO(LOG_APP, "surface changed %{public}llux%{public}llu",
+    slot->surfaceDirty.store(true, std::memory_order_release);
+    winc_ohos_surface_changed(slotIdx, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    OH_LOG_INFO(LOG_APP, "surface changed slot=%{public}u %{public}llux%{public}llu", slotIdx,
                 static_cast<unsigned long long>(width), static_cast<unsigned long long>(height));
 }
 
 void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window)
 {
-    {
-        std::lock_guard<std::mutex> lock(g_winMutex);
-        g_window = nullptr;
-        // unmap 必须在锁内：WincPresentFrame 全程持 g_winMutex（12-06 退出崩溃修复），
-        // 销毁回调等到 in-flight 帧完成后才清缓存，杜绝 map/unmap 跨线程竞态
-        UnmapAllBuffers();
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("surface-destroyed");
+        return;
     }
-    winc_ohos_detach_window();
-    OH_LOG_INFO(LOG_APP, "surface destroyed (presents=%{public}llu fail=%{public}llu)",
-                static_cast<unsigned long long>(g_presentCount.load()),
-                static_cast<unsigned long long>(g_presentFail.load()));
+    {
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        slot->window = nullptr;
+        // unmap 必须在锁内：WincPresentFrame 全程持 slot->mutex（12-06 退出崩溃修复），
+        // 销毁回调等到 in-flight 帧完成后才清缓存，杜绝 map/unmap 跨线程竞态
+        UnmapAllBuffers(slot);
+    }
+    winc_ohos_detach_window(slotIdx);
+    OH_LOG_INFO(LOG_APP, "surface destroyed slot=%{public}u (presents=%{public}llu fail=%{public}llu)",
+                slotIdx, static_cast<unsigned long long>(slot->presentCount.load()),
+                static_cast<unsigned long long>(slot->presentFail.load()));
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +265,12 @@ void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window)
 
 void OnKeyEventCB(OH_NativeXComponent *component, void *window)
 {
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("key");
+        return;
+    }
     OH_NativeXComponent_KeyEvent *keyEvent = nullptr;
     if (OH_NativeXComponent_GetKeyEvent(component, &keyEvent) != 0 || keyEvent == nullptr) {
         return;
@@ -211,7 +298,7 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
     const bool rawOk =
         OH_NativeXComponent_GetKeyEventModifierKeyStates(keyEvent, &rawKeys) == 0;
     if (rawOk && rawKeys != 0) {
-        g_modifierRawLive.store(true, std::memory_order_relaxed);
+        slot->modifierRawLive.store(true, std::memory_order_relaxed);
     }
 
     uint32_t bit = 0;
@@ -236,24 +323,25 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
             break;
     }
     if (bit != 0) {
-        uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+        uint32_t mods = slot->modifiers.load(std::memory_order_relaxed);
         mods = pressed ? (mods | bit) : (mods & ~bit);
-        g_modifiers.store(mods, std::memory_order_relaxed);
-        OH_LOG_INFO(LOG_APP, "modifier keycode=%{public}d %{public}s mods=0x%{public}x",
-                    static_cast<int>(code), pressed ? "down" : "up",
-                    g_modifiers.load(std::memory_order_relaxed));
-    } else if (rawOk && g_modifierRawLive.load(std::memory_order_relaxed) && rawKeys == 0 &&
-               g_modifiers.load(std::memory_order_relaxed) != 0) {
-        OH_LOG_INFO(LOG_APP, "modifiers heal: raw=0 tracked=0x%{public}x keycode=%{public}d, reset",
-                    g_modifiers.load(std::memory_order_relaxed), static_cast<int>(code));
-        g_modifiers.store(0, std::memory_order_relaxed);
-        winc_ohos_modifiers_reset();
+        slot->modifiers.store(mods, std::memory_order_relaxed);
+        OH_LOG_INFO(LOG_APP, "modifier slot=%{public}u keycode=%{public}d %{public}s mods=0x%{public}x",
+                    slotIdx, static_cast<int>(code), pressed ? "down" : "up",
+                    slot->modifiers.load(std::memory_order_relaxed));
+    } else if (rawOk && slot->modifierRawLive.load(std::memory_order_relaxed) && rawKeys == 0 &&
+               slot->modifiers.load(std::memory_order_relaxed) != 0) {
+        OH_LOG_INFO(LOG_APP,
+                    "modifiers heal slot=%{public}u: raw=0 tracked=0x%{public}x keycode=%{public}d, reset",
+                    slotIdx, slot->modifiers.load(std::memory_order_relaxed), static_cast<int>(code));
+        slot->modifiers.store(0, std::memory_order_relaxed);
+        winc_ohos_modifiers_reset(slotIdx);
     }
 
     bool capsLock = false;
     OH_NativeXComponent_GetKeyEventCapsLockState(keyEvent, &capsLock);
-    winc_ohos_key_event(static_cast<int32_t>(code), pressed ? 1 : 0, 0,
-                        g_modifiers.load(std::memory_order_relaxed), capsLock ? 1 : 0);
+    winc_ohos_key_event(slotIdx, static_cast<int32_t>(code), pressed ? 1 : 0, 0,
+                        slot->modifiers.load(std::memory_order_relaxed), capsLock ? 1 : 0);
 }
 
 /*
@@ -261,28 +349,37 @@ void OnKeyEventCB(OH_NativeXComponent *component, void *window)
  * 吞掉修饰键抬起事件，自跟踪位永久卡住。失焦即复位；获焦同样复位（获焦前丢失的
  * 抬起无从分辨）。复位后立即通知应用侧（ModifiersChanged），不等下一个按键。
  */
-void ResetStuckModifiers(const char *why)
+void ResetStuckModifiers(InstanceSlot *slot, uint32_t slotIdx, const char *why)
 {
-    const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+    const uint32_t mods = slot->modifiers.load(std::memory_order_relaxed);
     if (mods != 0) {
-        g_modifiers.store(0, std::memory_order_relaxed);
-        winc_ohos_modifiers_reset();
+        slot->modifiers.store(0, std::memory_order_relaxed);
+        winc_ohos_modifiers_reset(slotIdx);
     }
-    OH_LOG_INFO(LOG_APP, "xcomponent %{public}s focus event, mods 0x%{public}x -> 0", why, mods);
+    OH_LOG_INFO(LOG_APP, "xcomponent slot=%{public}u %{public}s focus event, mods 0x%{public}x -> 0",
+                slotIdx, why, mods);
 }
 
 void OnFocusEventCB(OH_NativeXComponent *component, void *window)
 {
-    (void)component;
-    (void)window;
-    ResetStuckModifiers("gain");
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("focus");
+        return;
+    }
+    ResetStuckModifiers(slot, slotIdx, "gain");
 }
 
 void OnBlurEventCB(OH_NativeXComponent *component, void *window)
 {
-    (void)component;
-    (void)window;
-    ResetStuckModifiers("lose");
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("blur");
+        return;
+    }
+    ResetStuckModifiers(slot, slotIdx, "lose");
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +405,12 @@ constexpr double AXIS_NOTCH_CLAMP = 3.0;
 
 void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
 {
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("mouse");
+        return;
+    }
     OH_NativeXComponent_MouseEvent event;
     if (OH_NativeXComponent_GetMouseEvent(component, window, &event) != 0) {
         return;
@@ -323,39 +426,38 @@ void DispatchMouseEventCB(OH_NativeXComponent *component, void *window)
      */
     const double x = static_cast<double>(event.x);
     const double y = static_cast<double>(event.y);
-    const uint32_t mods = g_modifiers.load(std::memory_order_relaxed);
+    const uint32_t mods = slot->modifiers.load(std::memory_order_relaxed);
 
     switch (event.action) {
         case OH_NATIVEXCOMPONENT_MOUSE_PRESS: {
-            g_mouseButtons.fetch_or(event.button, std::memory_order_relaxed);
-            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), 1, mods);
-            winc_ohos_cursor_moved(x, y, mods); // 点击时同步指针位置
-            OH_LOG_INFO(LOG_APP, "mouse press button=0x%{public}x (%{public}.1f,%{public}.1f)",
-                        static_cast<int>(event.button), x, y);
+            slot->mouseButtons.fetch_or(event.button, std::memory_order_relaxed);
+            winc_ohos_mouse_input(slotIdx, static_cast<uint32_t>(event.button), 1, mods);
+            winc_ohos_cursor_moved(slotIdx, x, y, mods); // 点击时同步指针位置
+            OH_LOG_INFO(LOG_APP, "mouse press slot=%{public}u button=0x%{public}x (%{public}.1f,%{public}.1f)",
+                        slotIdx, static_cast<int>(event.button), x, y);
             break;
         }
         case OH_NATIVEXCOMPONENT_MOUSE_RELEASE: {
-            g_mouseButtons.fetch_and(~static_cast<uint32_t>(event.button), std::memory_order_relaxed);
-            winc_ohos_mouse_input(static_cast<uint32_t>(event.button), 0, mods);
-            winc_ohos_cursor_moved(x, y, mods); // 点击时同步指针位置
-            OH_LOG_INFO(LOG_APP, "mouse release button=0x%{public}x (%{public}.1f,%{public}.1f)",
-                        static_cast<int>(event.button), x, y);
+            slot->mouseButtons.fetch_and(~static_cast<uint32_t>(event.button), std::memory_order_relaxed);
+            winc_ohos_mouse_input(slotIdx, static_cast<uint32_t>(event.button), 0, mods);
+            winc_ohos_cursor_moved(slotIdx, x, y, mods); // 点击时同步指针位置
+            OH_LOG_INFO(LOG_APP, "mouse release slot=%{public}u button=0x%{public}x (%{public}.1f,%{public}.1f)",
+                        slotIdx, static_cast<int>(event.button), x, y);
             break;
         }
         case OH_NATIVEXCOMPONENT_MOUSE_CANCEL: {
             // 焦点丢失/事件流被系统回收（API 18）：清掉全部按键位，防止卡住"按住中"
-            g_mouseButtons.store(0, std::memory_order_relaxed);
+            slot->mouseButtons.store(0, std::memory_order_relaxed);
             break;
         }
         case OH_NATIVEXCOMPONENT_MOUSE_MOVE: {
             // 限流日志：确认悬停移动持续送达且坐标与点击一致（前 10 条 + 之后每 60 条）
-            static std::atomic<uint64_t> s_moveCount{0};
-            const uint64_t n = s_moveCount.fetch_add(1, std::memory_order_relaxed) + 1;
+            const uint64_t n = slot->moveCount.fetch_add(1, std::memory_order_relaxed) + 1;
             if (n <= 10 || n % 60 == 0) {
-                OH_LOG_INFO(LOG_APP, "mouse move #%{public}llu (%{public}.1f,%{public}.1f)",
-                            static_cast<unsigned long long>(n), x, y);
+                OH_LOG_INFO(LOG_APP, "mouse move slot=%{public}u #%{public}llu (%{public}.1f,%{public}.1f)",
+                            slotIdx, static_cast<unsigned long long>(n), x, y);
             }
-            winc_ohos_cursor_moved(x, y, mods);
+            winc_ohos_cursor_moved(slotIdx, x, y, mods);
             break;
         }
         default:
@@ -376,6 +478,12 @@ void OnAxisEventCB(OH_NativeXComponent *component, ArkUI_UIInputEvent *event, Ar
                     static_cast<int>(type), event == nullptr ? 1 : 0);
         return;
     }
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("axis");
+        return;
+    }
     const double vertical = OH_ArkUI_AxisEvent_GetVerticalAxisValue(event);
     if (vertical == 0.0) {
         return; // 横向滚轮 P1 不消费
@@ -394,14 +502,21 @@ void OnAxisEventCB(OH_NativeXComponent *component, ArkUI_UIInputEvent *event, Ar
     } else if (notches < -AXIS_NOTCH_CLAMP) {
         notches = -AXIS_NOTCH_CLAMP;
     }
-    OH_LOG_INFO(LOG_APP, "axis cb: vertical=%{public}f notches=%{public}f", vertical, notches);
+    OH_LOG_INFO(LOG_APP, "axis cb slot=%{public}u: vertical=%{public}f notches=%{public}f", slotIdx,
+                vertical, notches);
     if (notches != 0.0) {
-        winc_ohos_mouse_wheel(notches, g_modifiers.load(std::memory_order_relaxed));
+        winc_ohos_mouse_wheel(slotIdx, notches, slot->modifiers.load(std::memory_order_relaxed));
     }
 }
 
 void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
 {
+    const uint32_t slotIdx = SlotIndexOf(component);
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        LogOrphanCallback("touch");
+        return;
+    }
     OH_NativeXComponent_TouchEvent event;
     if (OH_NativeXComponent_GetTouchEvent(component, window, &event) != 0) {
         return;
@@ -419,18 +534,18 @@ void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
      * 必须连同合成的 DOWN 一起丢：winc 的长按菜单由 since+500ms 定时器驱动，
      * 悬挂的触摸起点会在 500ms 后弹菜单。
      */
-    const bool mouseHeld = g_mouseButtons.load(std::memory_order_relaxed) != 0;
+    const bool mouseHeld = slot->mouseButtons.load(std::memory_order_relaxed) != 0;
     OH_NativeXComponent_EventSourceType sourceType = OH_NATIVEXCOMPONENT_SOURCE_TYPE_UNKNOWN;
     const int32_t sourceRet =
         OH_NativeXComponent_GetTouchEventSourceType(component, event.id, &sourceType);
     const bool fromMouse = sourceRet == 0 && sourceType == OH_NATIVEXCOMPONENT_SOURCE_TYPE_MOUSE;
     if (fromMouse || mouseHeld) {
-        static std::atomic<uint64_t> s_dropped{0};
-        const uint64_t n = s_dropped.fetch_add(1, std::memory_order_relaxed) + 1;
+        const uint64_t n = slot->droppedTouch.fetch_add(1, std::memory_order_relaxed) + 1;
         if (n <= 10 || n % 120 == 0) {
             OH_LOG_INFO(LOG_APP,
-                        "drop mouse-synth touch #%{public}llu type=%{public}d src=%{public}d ret=%{public}d held=%{public}d",
-                        static_cast<unsigned long long>(n), static_cast<int>(event.type),
+                        "drop mouse-synth touch slot=%{public}u #%{public}llu type=%{public}d"
+                        " src=%{public}d ret=%{public}d held=%{public}d",
+                        slotIdx, static_cast<unsigned long long>(n), static_cast<int>(event.type),
                         static_cast<int>(sourceType), static_cast<int>(sourceRet), mouseHeld ? 1 : 0);
         }
         return;
@@ -453,7 +568,7 @@ void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
         default:
             return;
     }
-    winc_ohos_touch(phase, static_cast<double>(event.x), static_cast<double>(event.y),
+    winc_ohos_touch(slotIdx, phase, static_cast<double>(event.x), static_cast<double>(event.y),
                     static_cast<uint64_t>(static_cast<uint32_t>(event.id)), event.force);
 }
 
@@ -463,67 +578,83 @@ void DispatchTouchEventCB(OH_NativeXComponent *component, void *window)
 
 void OnSurfaceShowCB(OH_NativeXComponent *component, void *window)
 {
-    winc_ohos_focused(1);
-    OH_LOG_INFO(LOG_APP, "app foreground -> focused");
+    const uint32_t slotIdx = SlotIndexOf(component);
+    if (SlotAt(slotIdx) == nullptr) {
+        LogOrphanCallback("surface-show");
+        return;
+    }
+    winc_ohos_focused(slotIdx, 1);
+    OH_LOG_INFO(LOG_APP, "app foreground slot=%{public}u -> focused", slotIdx);
 }
 
 void OnSurfaceHideCB(OH_NativeXComponent *component, void *window)
 {
-    winc_ohos_focused(0);
-    OH_LOG_INFO(LOG_APP, "app background -> unfocused");
+    const uint32_t slotIdx = SlotIndexOf(component);
+    if (SlotAt(slotIdx) == nullptr) {
+        LogOrphanCallback("surface-hide");
+        return;
+    }
+    winc_ohos_focused(slotIdx, 0);
+    OH_LOG_INFO(LOG_APP, "app background slot=%{public}u -> unfocused", slotIdx);
 }
 
 } // namespace
 
 // ---------------------------------------------------------------------------
-// 呈现回调（winc-app 线程调用，render_bridge.h v6 契约）
+// 呈现回调（winc-app 线程调用，render_bridge.h v11 契约：slot 首参）
 // ---------------------------------------------------------------------------
 
-extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint32_t height)
+extern "C" int32_t WincPresentFrame(uint32_t slotIdx, const uint32_t *pixels, uint32_t width,
+                                    uint32_t height)
 {
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        return 1; // 越界槽位（不应发生）：按未画成帧返回
+    }
     if (pixels == nullptr || width == 0 || height == 0) {
         return 1;
     }
     /*
-     * 12-06 退出崩溃修复（docs/P2-进度.md Phase 4）：g_winMutex 覆盖整个呈现过程。
+     * 12-06 退出崩溃修复（docs/P2-进度.md Phase 4）：slot->mutex 覆盖整个呈现过程。
      * 旧实现锁内拷贝窗口指针、锁外调用 NDK，OnSurfaceDestroyedCB（退出/销毁路径）可
      * 在拷贝之后置空并释放 NativeWindow（XComponent 契约：回调返回后引用计数递减、
      * 归零即释放），渲染线程拿悬垂指针调 OH_NativeWindow_NativeWindowRequestBuffer →
      * SIGSEGV（faultlog cppcrash-...-20261206103709，崩溃线程 winc-app）。全程持锁后：
      * 销毁回调阻塞至 in-flight 帧完成才置空（回调期间窗口仍有效），其后 present 在
      * NULL 检查处提前返回；UnmapAllBuffers 与 FindOrMapBuffer 也因此互斥。
+     * v11 起锁粒度从全局收窄到槽：多实例呈现互不阻塞，单实例语义不变。
      */
-    std::lock_guard<std::mutex> lock(g_winMutex);
-    OHNativeWindow *window = g_window;
+    std::lock_guard<std::mutex> lock(slot->mutex);
+    OHNativeWindow *window = slot->window;
     if (window == nullptr) {
-        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        slot->presentFail.fetch_add(1, std::memory_order_relaxed);
         return 1;
     }
     // surface 变化（全屏切换 → buffer 队列重建）后，统一失效映射缓存
-    if (g_surfaceDirty.exchange(false, std::memory_order_acq_rel)) {
-        UnmapAllBuffers();
+    if (slot->surfaceDirty.exchange(false, std::memory_order_acq_rel)) {
+        UnmapAllBuffers(slot);
     }
 
     OHNativeWindowBuffer *buffer = nullptr;
     int fenceFd = -1;
     int32_t ret = OH_NativeWindow_NativeWindowRequestBuffer(window, &buffer, &fenceFd);
     if (ret != 0 || buffer == nullptr) {
-        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        slot->presentFail.fetch_add(1, std::memory_order_relaxed);
         return 1;
     }
 
-    MappedBuffer *mapped = FindOrMapBuffer(buffer);
+    MappedBuffer *mapped = FindOrMapBuffer(slot, buffer);
     if (mapped == nullptr) {
         /*
          * 映射缓存满：窗口最小化/还原等操作会重建 buffer 队列（新 buffer 指针），
          * 旧缓存条目不被逐出（p2b 会话 11:02 "mapped cache full" 现场）。整体失效
          * 旧映射（持锁，无并发使用；条目另持 Reference，unmap 不影响在屏帧）后重试。
          */
-        UnmapAllBuffers();
-        mapped = FindOrMapBuffer(buffer);
+        UnmapAllBuffers(slot);
+        mapped = FindOrMapBuffer(slot, buffer);
     }
     if (mapped == nullptr || mapped->width <= 0 || mapped->height <= 0 || mapped->virAddr == nullptr) {
-        g_presentFail.fetch_add(1, std::memory_order_relaxed);
+        slot->presentFail.fetch_add(1, std::memory_order_relaxed);
         /*
          * 12-10 冻屏根因修复：RequestBuffer 取出的 buffer 必须归还队列，否则每次
          * map 失败永久占用一块队列 buffer；队列耗尽后 RequestBuffer 每次 IPC 阻塞
@@ -560,57 +691,123 @@ extern "C" int32_t WincPresentFrame(const uint32_t *pixels, uint32_t width, uint
     Region region{nullptr, 0};
     OH_NativeWindow_NativeWindowFlushBuffer(window, buffer, fenceFd, region);
 
-    const uint64_t n = g_presentCount.fetch_add(1, std::memory_order_relaxed) + 1;
+    const uint64_t n = slot->presentCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if (n % 240 == 0) {
-        OH_LOG_INFO(LOG_APP, "presented %{public}llu frames (fail=%{public}llu)", static_cast<unsigned long long>(n),
-                    static_cast<unsigned long long>(g_presentFail.load()));
+        OH_LOG_INFO(LOG_APP, "presented slot=%{public}u %{public}llu frames (fail=%{public}llu)", slotIdx,
+                    static_cast<unsigned long long>(n),
+                    static_cast<unsigned long long>(slot->presentFail.load()));
     }
     return 0;
 }
 
-void WincSetScale(double scale)
+void WincSetScale(uint32_t slotIdx, double scale)
 {
+    InstanceSlot *slot = SlotAt(slotIdx);
+    if (slot == nullptr) {
+        return;
+    }
     if (scale > 0.0) {
-        g_scale.store(scale, std::memory_order_relaxed);
+        slot->scale.store(scale, std::memory_order_relaxed);
     }
 }
 
-void WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
+/*
+ * 注册回调并分配实例槽（multiton：每 OH_NativeXComponent 一次）。
+ * 槽表满（>WINC_MAX_SLOTS 个并发实例）时拒绝注册并返回 WINC_MAX_SLOTS：
+ * 该实例无输入/呈现（超限拒绝仅日志，不崩溃——P4-A 计划约束）。
+ */
+uint32_t WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
 {
     if (nativeXComponent == nullptr) {
-        return;
+        return WINC_MAX_SLOTS;
     }
+
+    uint32_t slotIdx = WINC_MAX_SLOTS;
+    {
+        std::lock_guard<std::mutex> lock(g_slotMutex);
+        for (uint32_t i = 0; i < WINC_MAX_SLOTS; i++) {
+            if (g_slots[i].component == nullptr) {
+                g_slots[i].component = nativeXComponent;
+                slotIdx = i;
+                break;
+            }
+        }
+    }
+    if (slotIdx == WINC_MAX_SLOTS) {
+        OH_LOG_ERROR(LOG_APP, "slot table full (%{public}d instances), reject register",
+                     WINC_MAX_SLOTS);
+        return WINC_MAX_SLOTS;
+    }
+
     static OH_NativeXComponent_Callback surfaceCallback;
     surfaceCallback.OnSurfaceCreated = OnSurfaceCreatedCB;
     surfaceCallback.OnSurfaceChanged = OnSurfaceChangedCB;
     surfaceCallback.OnSurfaceDestroyed = OnSurfaceDestroyedCB;
     surfaceCallback.DispatchTouchEvent = DispatchTouchEventCB;
     int32_t ret = OH_NativeXComponent_RegisterCallback(nativeXComponent, &surfaceCallback);
-    OH_LOG_INFO(LOG_APP, "register surface/touch callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register surface/touch callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     static OH_NativeXComponent_MouseEvent_Callback mouseCallback;
     mouseCallback.DispatchMouseEvent = DispatchMouseEventCB;
     mouseCallback.DispatchHoverEvent = DispatchHoverEventCB;
     ret = OH_NativeXComponent_RegisterMouseEventCallback(nativeXComponent, &mouseCallback);
-    OH_LOG_INFO(LOG_APP, "register mouse callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register mouse callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     ret = OH_NativeXComponent_RegisterKeyEventCallback(nativeXComponent, OnKeyEventCB);
-    OH_LOG_INFO(LOG_APP, "register key callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register key callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     // 焦点/失焦回调（P2 终端批）：复位被焦点切换卡住的修饰键位
     ret = OH_NativeXComponent_RegisterFocusEventCallback(nativeXComponent, OnFocusEventCB);
-    OH_LOG_INFO(LOG_APP, "register focus callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register focus callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     ret = OH_NativeXComponent_RegisterBlurEventCallback(nativeXComponent, OnBlurEventCB);
-    OH_LOG_INFO(LOG_APP, "register blur callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register blur callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     ret = OH_NativeXComponent_RegisterUIInputEventCallback(nativeXComponent, OnAxisEventCB,
                                                            ARKUI_UIINPUTEVENT_TYPE_AXIS);
-    OH_LOG_INFO(LOG_APP, "register axis(wheel) callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register axis(wheel) callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     ret = OH_NativeXComponent_RegisterSurfaceShowCallback(nativeXComponent, OnSurfaceShowCB);
-    OH_LOG_INFO(LOG_APP, "register surface show callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register surface show callback slot=%{public}u ret=%{public}d", slotIdx, ret);
 
     ret = OH_NativeXComponent_RegisterSurfaceHideCallback(nativeXComponent, OnSurfaceHideCB);
-    OH_LOG_INFO(LOG_APP, "register surface hide callback ret=%{public}d", ret);
+    OH_LOG_INFO(LOG_APP, "register surface hide callback slot=%{public}u ret=%{public}d", slotIdx, ret);
+
+    return slotIdx;
+}
+
+/*
+ * 显式释放实例槽（ArkTS onDestroy → napi releaseSlot）。
+ * 先清路由键（之后的迟发回调在 SlotIndexOf 落空，安全丢弃），再在槽锁内清
+ * surface/映射缓存。槽结构本身是静态数组元素，迟发的 WincPresentFrame(slot)
+ * 拿到已清空槽只是 window==nullptr 早退（内存安全）。重复释放静默成功。
+ */
+uint32_t WincReleaseSlot(uint32_t slotIdx)
+{
+    if (slotIdx >= WINC_MAX_SLOTS) {
+        OH_LOG_WARN(LOG_APP, "releaseSlot invalid slot=%{public}u", slotIdx);
+        return 1;
+    }
+    InstanceSlot *slot = &g_slots[slotIdx];
+    {
+        std::lock_guard<std::mutex> lock(g_slotMutex);
+        if (slot->component == nullptr) {
+            return 0; // 本就空闲：幂等
+        }
+        slot->component = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(slot->mutex);
+        slot->window = nullptr;
+        UnmapAllBuffers(slot);
+    }
+    slot->surfaceDirty.store(false, std::memory_order_relaxed);
+    slot->scale.store(1.0, std::memory_order_relaxed);
+    slot->modifiers.store(0, std::memory_order_relaxed);
+    slot->modifierRawLive.store(false, std::memory_order_relaxed);
+    slot->mouseButtons.store(0, std::memory_order_relaxed);
+    OH_LOG_INFO(LOG_APP, "releaseSlot slot=%{public}u ok (presents=%{public}llu fail=%{public}llu)",
+                slotIdx, static_cast<unsigned long long>(slot->presentCount.load()),
+                static_cast<unsigned long long>(slot->presentFail.load()));
+    return 0;
 }

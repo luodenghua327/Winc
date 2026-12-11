@@ -38,7 +38,7 @@
 // 对 ArkTS 声明的 XComponent 节点返回 106103 ARKTS_NODE_NOT_SUPPORTED），改走
 // ArkTS 通用拖放事件：XComponent 挂 onDragEnter/Move/Leave/onDrop，本页解析
 // UDMF（unifiedDataChannel as File 读 uri + fileUri.FileUri(uri).path 反解，探针
-// Round1-3 真机实证），经 dragHover/dragLeave/dragDrop（libentry.so，ABI v10）
+// Round1-3 真机实证），经 dragHover/dragLeave/dragDrop（libentry.so，ABI v11）
 // 转发进 winc-app：hover 合成 CursorMoved（拖拽期间系统停发真实鼠标事件，
 // pointer.mouse 需持续刷新——ohos drop_point() 回退数据源）+ HoveredFile（开启
 // file_drop 60Hz 落点跟踪）；drop 先合成 CursorMoved（落点精确）再逐 path
@@ -117,6 +117,10 @@ struct Index {
   // P4-B 拖放桥：onDragMove 高频节流（逐帧 ~8ms/120Hz），hover 转发限 ~60Hz
   //（16ms 间隔；enter 不节流立即转发）
   private dragHoverLastMs: number = 0;
+  // P4-A multiton（ABI v11）：本实例的 native 槽位。Step 1 恒 0（单实例语义
+  // 零变化）；Step 3 起 EntryAbility 分配槽位并经页面参数传入（探针批实证：
+  // 静态 Store 会被 multiton 后实例覆盖，槽位必须随实例传递）
+  private nativeSlot: number = 0;
 
   aboutToAppear(): void {
     // T033：getContext(this) 已废弃 → UIContext 宿主 Context（@Entry 宿主恒有
@@ -140,7 +144,7 @@ struct Index {
         const activateStatus: number = activateUri(recentUri);
         hilog.info(0x0057, 'winc.p1', 'startup activateUri status=%{public}d', activateStatus);
         if (activateStatus === 0) {
-          setStartupFolder(recentWorkspace);
+          setStartupFolder(this.nativeSlot, recentWorkspace);
         } else {
           // 撤销授权降级（spec Edge Cases）：明确提示并引导重新授权，不崩溃不静默
           this.authLostNotice = true;
@@ -149,7 +153,7 @@ struct Index {
         }
       } else {
         // 旧版本只存了路径：按原行为恢复（树可能因授权未激活为空）
-        setStartupFolder(recentWorkspace);
+        setStartupFolder(this.nativeSlot, recentWorkspace);
       }
       // T017 诊断：应用进程内 stat + read_dir 最近工作区（空树排查）
       const entries: number = fsProbe(recentWorkspace);
@@ -159,7 +163,7 @@ struct Index {
     const p0Entries: number = fsProbe('/storage/Users/currentUser/1');
     hilog.info(0x007, 'winc.p1', 'Index fsProbe p0dir entries=%{public}d', p0Entries);
     // filesDir 作为 HOME：winc 配置/状态/最近列表/备份都落应用沙箱
-    const status: number = startApp(density, context.filesDir);
+    const status: number = startApp(this.nativeSlot, density, context.filesDir);
     hilog.info(0x0057, 'winc.p1', 'Index startApp status=%{public}d density=%{public}f recent=%{public}s',
       status, density, recentWorkspace);
     // US2：文件面板请求轮询（winc-app 就绪前后皆可：请求入槽先于轮询只是晚一拍处理）
@@ -335,11 +339,11 @@ struct Index {
       imc.off('sendFunctionKey');
       imc.on('insertText', (text: string): void => {
         hilog.info(0x0057, 'winc.p1', 'IME insertText [%{public}s]', text);
-        imeCommit(text);
+        imeCommit(this.nativeSlot, text);
       });
       imc.on('deleteLeft', (length: number): void => {
         hilog.info(0x0057, 'winc.p1', 'IME deleteLeft length=%{public}d', length);
-        imeDeleteLeft(length);
+        imeDeleteLeft(this.nativeSlot, length);
       });
       imc.on('sendKeyboardStatus', (status: inputMethod.KeyboardStatus): void => {
         hilog.info(0x0057, 'winc.p1', 'IME sendKeyboardStatus=%{public}d', status);
@@ -349,7 +353,7 @@ struct Index {
           functionKey.enterKeyType);
         // T027：框架在有输入连接时吞掉硬件回车并以功能键回调转投——回注合成
         // ENTER 键对，走 winc-app 既有回车路径（palette 执行 / 搜索 / 编辑器换行）。
-        imeEnter();
+        imeEnter(this.nativeSlot);
       });
       await imc.showTextInput();
       this.imeController = imc;
@@ -392,7 +396,7 @@ struct Index {
    * 已挂载且光标区有新上报 → updateCursor 锚定候选窗（一次取走，去重）。
    */
   private pollImeBridge(): void {
-    const allowed: boolean = imeAllowed();
+    const allowed: boolean = imeAllowed(this.nativeSlot);
     if (!allowed) {
       if (this.imeController !== null && !this.imeAttachBusy) {
         this.detachImeBridge();
@@ -411,7 +415,7 @@ struct Index {
     if (imc === null) {
       return;
     }
-    const area: number[] | null = takeImeCursorArea();
+    const area: number[] | null = takeImeCursorArea(this.nativeSlot);
     if (area === null) {
       return;
     }
@@ -420,7 +424,7 @@ struct Index {
 
   /** 光标区（窗口相对物理像素）叠加窗口偏移 → CursorInfo（屏幕绝对物理像素）。 */
   private async takeCursorInfo(): Promise<inputMethod.CursorInfo | null> {
-    const area: number[] | null = takeImeCursorArea();
+    const area: number[] | null = takeImeCursorArea(this.nativeSlot);
     if (area === null) {
       return null;
     }
@@ -499,7 +503,7 @@ struct Index {
     if (this.pickBusy) {
       return;
     }
-    const request: WincPickRequest | null = takePickRequest();
+    const request: WincPickRequest | null = takePickRequest(this.nativeSlot);
     if (request === null) {
       return;
     }
@@ -512,7 +516,7 @@ struct Index {
     const context: Context | undefined = this.getUIContext().getHostContext();
     if (context === undefined) {
       hilog.error(0x0057, 'winc.p1', 'runPicker getHostContext undefined, cancel pick');
-      pickResult(null);
+      pickResult(this.nativeSlot, null);
       return;
     }
     try {
@@ -524,12 +528,12 @@ struct Index {
         options.selectMode = picker.DocumentSelectMode.FOLDER;
         const uris: Array<string> = await documentPicker.select(options);
         if (uris.length === 0) {
-          pickResult(null);
+          pickResult(this.nativeSlot, null);
           return;
         }
         const path: string = this.realPathOf(uris[0]);
         if (path === '') {
-          pickFailed('uri to path failed');
+          pickFailed(this.nativeSlot, 'uri to path failed');
           return;
         }
         // 授权持久化：失败降级不阻断（本次会话临时授权仍有效）
@@ -539,7 +543,7 @@ struct Index {
         // T017 诊断：回投后立即探测（同进程 + 会话授权激活时刻）
         const probed: number = fsProbe(path);
         hilog.info(0x0057, 'winc.p1', 'runPicker fsProbe picked entries=%{public}d', probed);
-        pickResult(path);
+        pickResult(this.nativeSlot, path);
       } else if (request.panel === 0) {
         // 选文件（「打开…」等 File 类面板）
         const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
@@ -547,16 +551,16 @@ struct Index {
         options.maxSelectNumber = 1;
         const uris: Array<string> = await documentPicker.select(options);
         if (uris.length === 0) {
-          pickResult(null);
+          pickResult(this.nativeSlot, null);
           return;
         }
         const path: string = this.realPathOf(uris[0]);
         if (path === '') {
-          pickFailed('uri to path failed');
+          pickFailed(this.nativeSlot, 'uri to path failed');
           return;
         }
         await this.persistUri(uris[0]);
-        pickResult(path);
+        pickResult(this.nativeSlot, path);
       } else if (request.panel === 2) {
         // 保存（「另存为…」等 Save 类面板）：save() 返回的 uri 自带写入临时授权
         const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
@@ -565,24 +569,24 @@ struct Index {
         saveOptions.newFileNames = [suggested];
         const uris: Array<string> = await documentPicker.save(saveOptions);
         if (uris.length === 0) {
-          pickResult(null);
+          pickResult(this.nativeSlot, null);
           return;
         }
         const path: string = this.realPathOf(uris[0]);
         if (path === '') {
-          pickFailed('uri to path failed');
+          pickFailed(this.nativeSlot, 'uri to path failed');
           return;
         }
         await this.persistUri(uris[0]);
-        pickResult(path);
+        pickResult(this.nativeSlot, path);
       } else {
-        pickFailed(`unknown panel: ${request.panel}`);
+        pickFailed(this.nativeSlot, `unknown panel: ${request.panel}`);
       }
     } catch (error) {
       // 降级路径：Picker 异常也要回投，请求不悬空（winc 侧按 PickFailed 提示）
       const err = error as BusinessError;
       hilog.error(0x0057, 'winc.p1', 'runPicker failed: %{public}d %{public}s', err.code, err.message);
-      pickFailed(`${err.code}: ${err.message}`);
+      pickFailed(this.nativeSlot, `${err.code}: ${err.message}`);
     } finally {
       this.pickBusy = false;
     }
@@ -616,7 +620,7 @@ struct Index {
   // ===================== 系统打开桥（P3 系统集成批） =====================
 
   private pollOpenRequest(): void {
-    const request: WincOpenRequest | null = takeOpenRequest();
+    const request: WincOpenRequest | null = takeOpenRequest(this.nativeSlot);
     if (request === null) {
       return;
     }
@@ -733,7 +737,7 @@ struct Index {
     this.dragHoverLastMs = now;
     const x: number = event.getWindowX() * this.displayDensity;
     const y: number = event.getWindowY() * this.displayDensity;
-    dragHover(x, y);
+    dragHover(this.nativeSlot, x, y);
     if (isEnter) {
       hilog.info(0x0057, 'winc.p1', 'drag enter -> hover x=%{public}d y=%{public}d',
         Math.round(x), Math.round(y));
@@ -745,7 +749,7 @@ struct Index {
    * dragLeave 进 Rust → HoveredFileCancelled，落点高亮消失。
    */
   private forwardDragLeave(): void {
-    dragLeave();
+    dragLeave(this.nativeSlot);
     hilog.info(0x0057, 'winc.p1', 'drag leave -> cancel hover');
   }
 
@@ -783,7 +787,7 @@ struct Index {
       const x: number = event.getWindowX() * this.displayDensity;
       const y: number = event.getWindowY() * this.displayDensity;
       if (paths.length > 0) {
-        dragDrop(paths, x, y);
+        dragDrop(this.nativeSlot, paths, x, y);
         event.setResult(DragResult.DRAG_SUCCESSFUL);
       }
       hilog.info(0x0057, 'winc.p1', 'drag drop -> forward paths=%{public}d x=%{public}d y=%{public}d',

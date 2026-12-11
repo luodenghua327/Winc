@@ -89,7 +89,9 @@ if (Test-Path -LiteralPath $hilogFile) {
     $surfaceChanged   = @(Select-String -LiteralPath $hilogFile -SimpleMatch "surface changed").Count
     $foreground       = @(Select-String -LiteralPath $hilogFile -SimpleMatch "app foreground").Count
     $background       = @(Select-String -LiteralPath $hilogFile -SimpleMatch "app background").Count
-    foreach ($m in (Select-String -LiteralPath $hilogFile -Pattern 'presented (\d+) frames \(fail=(\d+)\)')) {
+    # v11 slot format: "presented slot=0 240 frames (fail=0)" — optional "slot=N " keeps
+    # the regex compatible with the pre-v10.x format "presented 240 frames (fail=0)".
+    foreach ($m in (Select-String -LiteralPath $hilogFile -Pattern 'presented (?:slot=\d+ )?(\d+) frames \(fail=(\d+)\)')) {
         $presentedSamples += [pscustomobject]@{
             frames = [int]$m.Matches[0].Groups[1].Value
             fail   = [int]$m.Matches[0].Groups[2].Value
