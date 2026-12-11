@@ -57,9 +57,14 @@ static APP_THREAD: Mutex<Option<JoinHandle<()>>> = const { Mutex::new(None) };
 /// v9（P3 系统集成批）：系统打开桥——take_open_request（open_url/
 /// open_with_default_app/reveal_in_file_manager 的 ohos 分支入队，
 /// ArkTS 轮询后经 openLink/startAbility 分派）。
+/// v10（P4-B 拖放批）：拖放桥注入——drag_hover/drag_leave/drag_drop
+/// （ArkTS 通用拖放事件 onDragEnter/Move/Leave/onDrop 解析 UDMF 后转发；
+/// native Node-API 路线真机实证不可行（registerNodeEvent 106103），事件源
+/// 在 ArkTS Index.ets，hover 合成 CursorMoved+HoveredFile，drop 合成
+/// CursorMoved+逐 path DroppedFile）。
 #[no_mangle]
 pub extern "C" fn winc_ohos_version() -> u32 {
-    9
+    10
 }
 
 /// 设置环境变量（如 `HOME` = ArkTS `context.filesDir`）。须在
@@ -264,6 +269,58 @@ pub extern "C" fn winc_ohos_touch(
         return 0;
     }
     winit_ohos::inject_touch(phase as u8, x, y, id, force);
+    0
+}
+
+// ===================== 拖放注入（P4-B 拖放桥） =====================
+
+/// 拖放桥注入（P4-B）：拖入物经过窗口（ArkTS onDragEnter/onDragMove）。
+/// `x`/`y` 为物理像素窗口相对坐标（ArkTS 侧 vp 坐标已乘 density）。事件循环侧
+/// 合成 CursorMoved（拖拽期间系统停发真实鼠标事件，持续刷新 winc-app 的
+/// pointer.mouse——ohos drop_point() 的回退数据源）+ HoveredFile（开启
+/// file_drop 的 60Hz 落点跟踪）。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_drag_hover(x: f64, y: f64) -> i32 {
+    winit_ohos::inject_drag_hover(x, y);
+    0
+}
+
+/// 拖放桥注入（P4-B）：拖入物离开窗口或拖拽取消（ArkTS onDragLeave；接收方
+/// 无 onDragEnd）→ HoveredFileCancelled，落点高亮消失。返回 0。
+#[no_mangle]
+pub extern "C" fn winc_ohos_drag_leave() -> i32 {
+    winit_ohos::inject_drag_leave();
+    0
+}
+
+/// 拖放桥注入（P4-B）：拖入物在窗口内松手（ArkTS onDrop）。`paths` 为 UDMF
+/// 记录反解出的真实路径数组（`count` 条，每条 UTF-8 NUL 结尾；ArkTS 侧
+/// `fileUri.FileUri(uri).path` 转换）。事件循环侧先合成 CursorMoved（松手
+/// 坐标先进 pointer.mouse，逐 path 的 DroppedFile 落点才精确）再逐 path 发
+/// DroppedFile（上游多文件多次发语义）。`paths`/`count` 无效（空）时只合成
+/// CursorMoved。返回 0 = 已注入（含空数组降级）；-1 = 参数无效。
+#[no_mangle]
+pub extern "C" fn winc_ohos_drag_drop(
+    x: f64,
+    y: f64,
+    paths: *const *const c_char,
+    count: u32,
+) -> i32 {
+    if paths.is_null() {
+        return -1;
+    }
+    let mut list: Vec<std::path::PathBuf> = Vec::new();
+    for i in 0..count as usize {
+        let item = unsafe { *paths.add(i) };
+        if item.is_null() {
+            continue;
+        }
+        let raw = unsafe { CStr::from_ptr(item) }.to_string_lossy().into_owned();
+        if !raw.is_empty() {
+            list.push(std::path::PathBuf::from(raw));
+        }
+    }
+    winit_ohos::inject_drag_drop(x, y, list);
     0
 }
 

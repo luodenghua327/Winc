@@ -1,12 +1,13 @@
 /*
- * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v9）。
+ * render_bridge.h — C++ 桥接层与 libwinc_ohos.so 之间的 C ABI 声明（P1，v10）。
  * 与 winc-ohos/src/lib.rs 中 #[no_mangle] pub extern "C" 函数一一对应，
  * 增删接口时两侧必须同步修改。
  *
  * v5 起胶水层承载真实 winc-app，v6 增加文件面板通道（US2/T015），
  * v7 增加 IME 桥注入回向（US5/T024），
  * v8 增加修饰键直接同步（焦点/失焦复位卡键，P2 终端批），
- * v9 增加系统打开桥（P3 系统集成批：链接/文件/定位 → openLink/startAbility）。
+ * v9 增加系统打开桥（P3 系统集成批：链接/文件/定位 → openLink/startAbility），
+ * v10 增加拖放桥注入（P4-B：ArkTS 通用拖放事件 → UDMF 解析 → hover/leave/drop）。
  * 启动时序（napi_init.cpp / xcomp.cpp）：
  *   1. winc_ohos_set_env("HOME", context.filesDir)
  *   2. winc_ohos_set_present_fn(winc_ohos_present_frame)   // xcomp.cpp 实现
@@ -79,6 +80,23 @@ int32_t winc_ohos_mouse_wheel(double notches, uint32_t modifiers);
 
 /* 触摸：phase 0..=3 = Started/Moved/Ended/Cancelled；force 为归一化压力（<0 无信息） */
 int32_t winc_ohos_touch(uint32_t phase, double x, double y, uint64_t id, float force);
+
+/*
+ * 拖放桥注入（P4-B，ArkTS 通用拖放事件桥：Index.ets onDragEnter/Move/Leave/
+ * onDrop 解析 UDMF 后经 NAPI 转发；native Node-API 路线真机实证不可行——
+ * registerNodeEvent 对 ArkTS 声明节点返回 106103）。
+ * 坐标为物理像素窗口相对坐标（ArkTS 侧 vp 已乘 density）。
+ * drag_hover：合成 CursorMoved（拖拽期间系统停发真实鼠标事件，持续刷新
+ *   winc-app pointer.mouse——ohos drop_point() 回退数据源）+ HoveredFile
+ *   （开启 file_drop 60Hz 落点跟踪）。
+ * drag_leave：HoveredFileCancelled（接收方无 onDragEnd，leave 兼作取消）。
+ * drag_drop：先合成 CursorMoved（松手坐标先进 pointer.mouse，逐 path 的
+ *   DroppedFile 落点精确）再逐 path 发 DroppedFile（上游多文件多次发语义）；
+ *   paths 为真实路径数组（count 条 UTF-8 NUL 结尾，fileUri.FileUri 反解）。
+ */
+int32_t winc_ohos_drag_hover(double x, double y);
+int32_t winc_ohos_drag_leave(void);
+int32_t winc_ohos_drag_drop(double x, double y, const char *const *paths, uint32_t count);
 
 /* IME 查询（IME 桥轮询/一次性消费，光标区为窗口相对物理像素 x/y/w/h） */
 uint32_t winc_ohos_ime_allowed(void);

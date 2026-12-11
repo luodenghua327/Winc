@@ -16,6 +16,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -95,6 +96,23 @@ enum InjectedEvent {
     /// key-up was swallowed by a focus steal cannot stay latched forever.
     Modifiers(ModifiersState),
     Ime(Ime),
+    /// 拖入的文件/目录经过窗口（P4-B 拖放桥，enter/move 高频）：合成
+    /// `CursorMoved`（更新 winc-app 的 `pointer.mouse`——ohos `drop_point()`
+    /// 无系统可查，回退此值）+ `HoveredFile`（开启 file_drop 的 60Hz 落点跟踪）。
+    DragHover {
+        x: f64,
+        y: f64,
+    },
+    /// 拖入物离开窗口或拖拽取消（接收方无 DRAG_END，ArkTS onDragLeave 代替）。
+    DragLeave,
+    /// 拖入物在窗口内松手：先合成 `CursorMoved` 让 `drop_file()` 的
+    /// `drop_point()` 取到精确落点，再逐 path 发 `DroppedFile`（上游
+    /// 多文件多次发的语义）。
+    DragDrop {
+        x: f64,
+        y: f64,
+        paths: Vec<PathBuf>,
+    },
 }
 
 // Global bridge state. The event loop owns no window; the implicit window's observable
@@ -373,6 +391,29 @@ pub fn is_focused() -> bool {
     FOCUSED.load(Ordering::Acquire)
 }
 
+/// 拖放桥注入（P4-B，ArkTS 通用拖放事件）：拖入物经过窗口（onDragEnter/
+/// onDragMove，物理像素窗口相对坐标）。事件循环侧合成 `WindowEvent::CursorMoved`
+/// + `WindowEvent::HoveredFile`——前者持续刷新 winc-app 的 `pointer.mouse`
+/// （ohos `drop_point()` 的回退数据源），后者开启 file_drop 的 60Hz 落点跟踪。
+/// 不带修饰键同步（ArkTS DragEvent 不提供修饰键，避免清掉用户按住的键）。
+pub fn inject_drag_hover(x: f64, y: f64) {
+    push_event(InjectedEvent::DragHover { x, y });
+}
+
+/// 拖放桥注入（P4-B）：拖入物离开窗口或拖拽取消（onDragLeave；接收方无
+/// onDragEnd）→ `WindowEvent::HoveredFileCancelled`，落点高亮消失。
+pub fn inject_drag_leave() {
+    push_event(InjectedEvent::DragLeave);
+}
+
+/// 拖放桥注入（P4-B）：拖入物在窗口内松手（onDrop）。`paths` 为 UDMF 记录
+/// 反解出的真实路径（ArkTS 侧 `fileUri.FileUri(uri).path`），先合成
+/// `CursorMoved` 让随后的 `DroppedFile` 在 `drop_file()` 里取到精确落点，
+/// 再逐 path 发 `WindowEvent::DroppedFile`（上游多文件多次发语义）。
+pub fn inject_drag_drop(x: f64, y: f64, paths: Vec<PathBuf>) {
+    push_event(InjectedEvent::DragDrop { x, y, paths });
+}
+
 // ---------------------------------------------------------------------------
 // Event loop
 // ---------------------------------------------------------------------------
@@ -534,6 +575,64 @@ impl<T: 'static> EventLoop<T> {
                 return;
             },
             InjectedEvent::Ime(ime) => event::WindowEvent::Ime(ime),
+            InjectedEvent::DragHover { x, y } => {
+                // 合成 CursorMoved：更新 winc-app 的 pointer.mouse（ohos drop_point()
+                // 的回退数据源），不做修饰键同步（ArkTS DragEvent 不提供修饰键）。
+                callback(
+                    event::Event::WindowEvent {
+                        window_id: Self::window_id(),
+                        event: event::WindowEvent::CursorMoved {
+                            device_id: Self::device_id(),
+                            position: PhysicalPosition::new(x, y),
+                        },
+                    },
+                    self.window_target(),
+                );
+                // HoveredFile：开启 file_drop 的 60Hz 落点跟踪（重复注入幂等——
+                // winc-app hover_file 只在落点变化时重绘；macOS 上游本就多记录多次发）。
+                callback(
+                    event::Event::WindowEvent {
+                        window_id: Self::window_id(),
+                        event: event::WindowEvent::HoveredFile(PathBuf::new()),
+                    },
+                    self.window_target(),
+                );
+                return;
+            },
+            InjectedEvent::DragLeave => {
+                callback(
+                    event::Event::WindowEvent {
+                        window_id: Self::window_id(),
+                        event: event::WindowEvent::HoveredFileCancelled,
+                    },
+                    self.window_target(),
+                );
+                return;
+            },
+            InjectedEvent::DragDrop { x, y, paths } => {
+                // 先合成 CursorMoved：drop_file() → drop_point() 回退 pointer.mouse，
+                // 松手坐标先落进去，逐 path 的 DroppedFile 落点才精确。
+                callback(
+                    event::Event::WindowEvent {
+                        window_id: Self::window_id(),
+                        event: event::WindowEvent::CursorMoved {
+                            device_id: Self::device_id(),
+                            position: PhysicalPosition::new(x, y),
+                        },
+                    },
+                    self.window_target(),
+                );
+                for path in paths {
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id: Self::window_id(),
+                            event: event::WindowEvent::DroppedFile(path),
+                        },
+                        self.window_target(),
+                    );
+                }
+                return;
+            },
         };
 
         callback(

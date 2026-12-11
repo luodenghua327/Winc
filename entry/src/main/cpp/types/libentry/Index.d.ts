@@ -108,3 +108,24 @@ export const imeDeleteLeft: (count: number) => number;
  * 走 winc-app 既有回车键路径（palette 执行 / 搜索对话框运行 / 编辑器换行）。
  */
 export const imeEnter: () => number;
+
+/**
+ * 拖放桥（P4-B）：拖入物经过窗口（onDragEnter/onDragMove）转发。坐标为物理
+ * 像素窗口相对坐标（vp 已乘 density）。Rust 侧合成 CursorMoved（持续刷新
+ * pointer.mouse，ohos drop_point() 回退数据源）+ HoveredFile（开启 60Hz 落点跟踪）。
+ */
+export const dragHover: (x: number, y: number) => number;
+
+/**
+ * 拖放桥（P4-B）：拖入物离开窗口/拖拽取消（onDragLeave；接收方无 onDragEnd）
+ * → HoveredFileCancelled，落点高亮消失。
+ */
+export const dragLeave: () => number;
+
+/**
+ * 拖放桥（P4-B）：拖入物松手（onDrop）转发。paths 为 UDMF 记录反解出的真实
+ * 路径（fileUri.FileUri(uri).path）。Rust 侧先合成 CursorMoved（松手坐标先进
+ * pointer.mouse，逐 path 的 DroppedFile 落点精确）再逐 path 发 DroppedFile
+ * （上游多文件多次发语义）。
+ */
+export const dragDrop: (paths: Array<string>, x: number, y: number) => number;

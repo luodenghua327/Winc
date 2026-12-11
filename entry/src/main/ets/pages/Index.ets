@@ -33,14 +33,27 @@
 // updateCursor 锚定候选窗，takes_text 门控驱动 attach/detach。系统面板抢焦点会
 // 静默吊销绑定（无回调，T023 实证），onPageShow 强制重建兜底。预编辑由输入法
 // 自有候选面板内联显示（setPreviewText 通道本机华为输入法从不触发，平台约束）。
+//
+// 拖放桥（P4-B 拖放批）：native Node-API 直连真机实证不可行（registerNodeEvent
+// 对 ArkTS 声明的 XComponent 节点返回 106103 ARKTS_NODE_NOT_SUPPORTED），改走
+// ArkTS 通用拖放事件：XComponent 挂 onDragEnter/Move/Leave/onDrop，本页解析
+// UDMF（unifiedDataChannel as File 读 uri + fileUri.FileUri(uri).path 反解，探针
+// Round1-3 真机实证），经 dragHover/dragLeave/dragDrop（libentry.so，ABI v10）
+// 转发进 winc-app：hover 合成 CursorMoved（拖拽期间系统停发真实鼠标事件，
+// pointer.mouse 需持续刷新——ohos drop_point() 回退数据源）+ HoveredFile（开启
+// file_drop 60Hz 落点跟踪）；drop 先合成 CursorMoved（落点精确）再逐 path
+// DroppedFile（上游多文件多次发语义）。onDragEnd 仅拖出源组件侧触发，接收方
+// 以 onDragLeave 兼作离开/取消。跨界 instanceof 不可靠（Round2 实证 Folder
+// extends File 却非 File 实例），统一 as 转换 + uri 判空。
 import { startApp, appRunning, getVersion, setStartupFolder, takePickRequest, pickResult,
   pickFailed, takeOpenRequest, fsProbe, activateUri, imeAllowed, takeImeCursorArea, imeCommit,
-  imeDeleteLeft, imeEnter, WincStatusInfo, WincPickRequest, WincOpenRequest } from 'libentry.so';
+  imeDeleteLeft, imeEnter, dragHover, dragLeave, dragDrop, WincStatusInfo, WincPickRequest,
+  WincOpenRequest } from 'libentry.so';
 import { display, window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileShare, fileUri } from '@kit.CoreFileKit';
-import { preferences } from '@kit.ArkData';
+import { preferences, unifiedDataChannel } from '@kit.ArkData';
 import { inputMethod } from '@kit.IMEKit';
 import { Want, common, wantConstant, OpenLinkOptions } from '@kit.AbilityKit';
 import { AbilityContextStore } from '../entryability/AbilityContextStore';
@@ -98,6 +111,12 @@ struct Index {
   private imeRevoked: boolean = false;
   private imeRevokeCount: number = 0;
   private imeRetryAfter: number = 0;
+  // P4-B 拖放桥：display.densityPixels（拖放 vp 坐标 → 物理像素换算，
+  // aboutToAppear 存；与 startApp 传给 xcomp.cpp WincSetScale 的同一值）
+  private displayDensity: number = 1.0;
+  // P4-B 拖放桥：onDragMove 高频节流（逐帧 ~8ms/120Hz），hover 转发限 ~60Hz
+  //（16ms 间隔；enter 不节流立即转发）
+  private dragHoverLastMs: number = 0;
 
   aboutToAppear(): void {
     // T033：getContext(this) 已废弃 → UIContext 宿主 Context（@Entry 宿主恒有
@@ -109,6 +128,8 @@ struct Index {
     }
     // densityPixels：鼠标事件坐标单位 vp → 物理像素的换算系数（xcomp.cpp WincSetScale）
     const density: number = display.getDefaultDisplaySync().densityPixels;
+    // P4-B 拖放桥同源换算（DragEvent.getWindowX/Y 单位 vp）
+    this.displayDensity = density;
     // T016：最近授权工作区（无原生现场时兜底；P0 踩坑：@State/install -r 均不持久）
     const recentWorkspace: string = this.loadRecentWorkspace(context);
     const recentUri: string = this.loadRecentWorkspaceUri(context);
@@ -694,6 +715,86 @@ struct Index {
     }
   }
 
+  // ===================== 拖放桥（P4-B 拖放批） =====================
+
+  /**
+   * 拖入物经过窗口（onDragEnter/onDragMove）转发：vp → 物理像素（乘 density）
+   * 后 dragHover 进 Rust。move 逐帧高频（~8ms/120Hz），16ms 节流限 ~60Hz
+   * （winc-app file_drop 落点跟踪本就 60Hz 轮询，更高频只增开销）；enter
+   * 不节流立即转发（第一时间开启落点跟踪）。Rust 侧合成 CursorMoved（持续
+   * 刷新 pointer.mouse——拖拽期间系统停发真实鼠标事件，ohos drop_point()
+   * 回退数据源）+ HoveredFile（60Hz 落点跟踪，重复注入幂等）。
+   */
+  private forwardDragHover(event: DragEvent, isEnter: boolean): void {
+    const now: number = Date.now();
+    if (!isEnter && now - this.dragHoverLastMs < 16) {
+      return;
+    }
+    this.dragHoverLastMs = now;
+    const x: number = event.getWindowX() * this.displayDensity;
+    const y: number = event.getWindowY() * this.displayDensity;
+    dragHover(x, y);
+    if (isEnter) {
+      hilog.info(0x0057, 'winc.p1', 'drag enter -> hover x=%{public}d y=%{public}d',
+        Math.round(x), Math.round(y));
+    }
+  }
+
+  /**
+   * 拖入物离开窗口/拖拽取消（onDragLeave；接收方无 onDragEnd）转发：
+   * dragLeave 进 Rust → HoveredFileCancelled，落点高亮消失。
+   */
+  private forwardDragLeave(): void {
+    dragLeave();
+    hilog.info(0x0057, 'winc.p1', 'drag leave -> cancel hover');
+  }
+
+  /**
+   * onDrop 转发：UDMF 解析（getData → getRecords → as File 读 uri →
+   * fileUri.FileUri(uri).path 反解）→ dragDrop(paths, x, y) 进 Rust。
+   * Round1-3 真机实证的解析细节：
+   * - getData() 可能返回 undefined（偶发，TypeError 而非 BusinessError）——判空降级；
+   * - 跨界 instanceof 不可靠（Folder extends File 却非 File 实例）——统一 as
+   *   转换，非 File 记录 uri 读得 undefined，判空跳过；
+   * - 多选 = 多记录逐条反解。
+   * 解析出路径才回 DRAG_SUCCESSFUL（源侧正常收尾）；无路径/异常不回（源侧按
+   * 默认收尾），不崩溃。
+   */
+  private forwardDragDrop(event: DragEvent): void {
+    try {
+      const data: unifiedDataChannel.UnifiedData = event.getData();
+      if (data === undefined || data === null) {
+        hilog.warn(0x0057, 'winc.p1', 'drag drop getData undefined, skip forward');
+        return;
+      }
+      const records: Array<unifiedDataChannel.UnifiedRecord> = data.getRecords();
+      const paths: string[] = [];
+      for (let i = 0; i < records.length; i++) {
+        const recordType: string = records[i].getType();
+        const fileRecord: unifiedDataChannel.File = records[i] as unifiedDataChannel.File;
+        const uri: string = fileRecord.uri;
+        if (uri !== undefined && uri !== null && uri.length > 0) {
+          paths.push(new fileUri.FileUri(uri).path);
+        } else {
+          hilog.info(0x0057, 'winc.p1', 'drag drop record[%{public}d] no-uri type=%{public}s',
+            i, recordType);
+        }
+      }
+      const x: number = event.getWindowX() * this.displayDensity;
+      const y: number = event.getWindowY() * this.displayDensity;
+      if (paths.length > 0) {
+        dragDrop(paths, x, y);
+        event.setResult(DragResult.DRAG_SUCCESSFUL);
+      }
+      hilog.info(0x0057, 'winc.p1', 'drag drop -> forward paths=%{public}d x=%{public}d y=%{public}d',
+        paths.length, Math.round(x), Math.round(y));
+    } catch (error) {
+      const err = error as BusinessError;
+      hilog.warn(0x0057, 'winc.p1', 'drag drop forward failed: %{public}d %{public}s',
+        err.code, err.message);
+    }
+  }
+
   build() {
     Stack() {
       // 全屏渲染面：layoutWeight 占满（P0 踩坑：禁 flexGrow）
@@ -712,6 +813,20 @@ struct Index {
         .onAxisEvent((event: AxisEvent): void => {
           hilog.info(0x0057, 'winc.p1', 'arkts axis action=%{public}d vertical=%{public}f step=%{public}d',
             event.action, event.getVerticalAxisValue(), event.scrollStep ?? -1);
+        })
+        // P4-B 拖放桥：ArkTS 通用拖放事件（native 路线 106103 不可行，见方法注释）。
+        // 真机实证 XComponent 层独占命中拖放 hit-test（外层 Stack 同挂 0 次，已移除）
+        .onDragEnter((event: DragEvent): void => {
+          this.forwardDragHover(event, true);
+        })
+        .onDragMove((event: DragEvent): void => {
+          this.forwardDragHover(event, false);
+        })
+        .onDragLeave((event: DragEvent): void => {
+          this.forwardDragLeave();
+        })
+        .onDrop((event: DragEvent): void => {
+          this.forwardDragDrop(event);
         })
 
       if (ENABLE_DEBUG_PANEL) {

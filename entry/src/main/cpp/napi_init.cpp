@@ -4,8 +4,9 @@
  *       setStartupFolder(path) / takePickRequest() / pickResult(path|null) / pickFailed(message) /
  *       fsProbe(path)（T017 诊断：stat + read_dir）/ activateUri(uri)（T016/T017）/
  *       imeAllowed() / takeImeCursorArea()（T024 IME 桥轮询）/
- *       imeCommit(text) / imeDeleteLeft(count)（T024 框架通道回向注入）。
- * XComponent 回调注册委托给 xcomp.cpp；Rust 调用见 render_bridge.h（v7）。
+ *       imeCommit(text) / imeDeleteLeft(count)（T024 框架通道回向注入）/
+ *       dragHover(x, y) / dragLeave() / dragDrop(paths, x, y)（P4-B 拖放桥转发）。
+ * XComponent 回调注册委托给 xcomp.cpp；Rust 调用见 render_bridge.h（v10）。
  */
 #include "napi/native_api.h"
 
@@ -22,6 +23,7 @@
 #include <sys/stat.h>
 
 #include <string>
+#include <vector>
 
 #undef LOG_DOMAIN
 #undef LOG_TAG
@@ -436,6 +438,99 @@ static napi_value ImeEnter(napi_env env, napi_callback_info info)
     return result;
 }
 
+/*
+ * ===================== 拖放桥（P4-B） =====================
+ * 路线定案（真机实证）：NativeDrag C API 的 registerNodeEvent 对 ArkTS 声明的
+ * XComponent 节点返回 106103（ARKTS_NODE_NOT_SUPPORTED——NODE_ON_DRAG_* 仅
+ * native createNode 节点可注册），native 直连路线不可行。改走 ArkTS 通用拖放
+ * 事件桥：Index.ets XComponent 挂 onDragEnter/Move/Leave/onDrop，ArkTS 侧解析
+ * UDMF（unifiedDataChannel + fileUri.FileUri(uri).path），经下列导出转发进
+ * Rust（winc_ohos_drag_*，ABI v10）。坐标为物理像素窗口相对坐标（ArkTS 侧
+ * vp 已乘 density）。
+ */
+
+/*
+ * dragHover(x: number, y: number) -> number：拖入物经过窗口（onDragEnter/
+ * onDragMove）转发。Rust 侧合成 CursorMoved（拖拽期间系统停发真实鼠标事件，
+ * 持续刷新 winc-app pointer.mouse——ohos drop_point() 回退数据源）+
+ * HoveredFile（开启 file_drop 的 60Hz 落点跟踪）。
+ */
+static napi_value DragHover(napi_env env, napi_callback_info info)
+{
+    size_t argc = 2;
+    napi_value args[2] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    double x = 0.0;
+    double y = 0.0;
+    if (argc < 2 || napi_get_value_double(env, args[0], &x) != napi_ok ||
+        napi_get_value_double(env, args[1], &y) != napi_ok) {
+        napi_throw_error(env, nullptr, "dragHover requires 2 number arguments (x, y)");
+        return nullptr;
+    }
+    winc_ohos_drag_hover(x, y);
+    napi_value result = nullptr;
+    napi_create_uint32(env, 0, &result);
+    return result;
+}
+
+/* dragLeave() -> number：拖入物离开窗口/拖拽取消（onDragLeave；接收方无
+ * onDragEnd）→ HoveredFileCancelled，落点高亮消失。 */
+static napi_value DragLeave(napi_env env, napi_callback_info info)
+{
+    winc_ohos_drag_leave();
+    napi_value result = nullptr;
+    napi_create_uint32(env, 0, &result);
+    return result;
+}
+
+/*
+ * dragDrop(paths: string[], x: number, y: number) -> number：拖入物松手
+ * （onDrop）转发。paths 为 UDMF 记录反解出的真实路径（ArkTS 侧
+ * fileUri.FileUri(uri).path）。Rust 侧先合成 CursorMoved（松手坐标先进
+ * pointer.mouse，逐 path 的 DroppedFile 落点精确）再逐 path 发 DroppedFile
+ * （上游多文件多次发语义）。路径动态分配读取（无 4096 截断）。
+ */
+static napi_value DragDrop(napi_env env, napi_callback_info info)
+{
+    size_t argc = 3;
+    napi_value args[3] = {nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    double x = 0.0;
+    double y = 0.0;
+    bool isArray = false;
+    if (argc < 3 || napi_get_value_double(env, args[1], &x) != napi_ok ||
+        napi_get_value_double(env, args[2], &y) != napi_ok ||
+        napi_is_array(env, args[0], &isArray) != napi_ok || !isArray) {
+        napi_throw_error(env, nullptr, "dragDrop requires (paths: string[], x: number, y: number)");
+        return nullptr;
+    }
+    uint32_t count = 0;
+    napi_get_array_length(env, args[0], &count);
+    std::vector<std::string> storage;
+    storage.reserve(count);
+    for (uint32_t i = 0; i < count; i++) {
+        napi_value item = nullptr;
+        size_t len = 0;
+        if (napi_get_element(env, args[0], i, &item) != napi_ok ||
+            napi_get_value_string_utf8(env, item, nullptr, 0, &len) != napi_ok) {
+            continue; // 单条读不出（非 string 等）跳过，不阻断整批
+        }
+        std::vector<char> buf(len + 1);
+        napi_get_value_string_utf8(env, item, buf.data(), buf.size(), nullptr);
+        storage.emplace_back(buf.data());
+    }
+    std::vector<const char *> pointers;
+    pointers.reserve(storage.size());
+    for (const std::string &path : storage) {
+        pointers.push_back(path.c_str());
+    }
+    OH_LOG_INFO(LOG_APP, "dragDrop count=%{public}zu x=%{public}.1f y=%{public}.1f", pointers.size(), x, y);
+    winc_ohos_drag_drop(x, y, pointers.data(), static_cast<uint32_t>(pointers.size()));
+    napi_value result = nullptr;
+    napi_create_uint32(env, 0, &result);
+    return result;
+}
+
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports)
 {
@@ -465,6 +560,9 @@ static napi_value Init(napi_env env, napi_value exports)
         {"imeCommit", nullptr, ImeCommit, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"imeDeleteLeft", nullptr, ImeDeleteLeft, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"imeEnter", nullptr, ImeEnter, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"dragHover", nullptr, DragHover, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"dragLeave", nullptr, DragLeave, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"dragDrop", nullptr, DragDrop, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;
