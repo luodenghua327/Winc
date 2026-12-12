@@ -174,6 +174,10 @@ pub fn run() {
     if failed && args.targets.is_empty() {
         std::process::exit(1);
     }
+    // P4-A multiton（ohos）：每个 OS 窗口 = 一个 UIAbility 实例，全部实例共享一个进程。
+    // 桌面单实例的移交语义（把目标交给已运行的 winc 后 `process::exit`）会把整个进程（含
+    // 其它存活实例）一起带走（2026-12-12 真机 SIGABRT 实证）。`hand_over` 在 ohos 上恒
+    // `false`（见其实现），每实例各自运行完整的编辑器栈，不交接、不退出。
     if !args.one_off() && !args.new_instance && !bench.silent() && hand_over(&args, &tokens) {
         std::process::exit(i32::from(failed));
     }
@@ -534,7 +538,15 @@ pub(crate) fn open_targets(editor: &mut Editor, args: &cli::Args) -> Opened {
 
 /// 是否已将要打开的目录和文件交给正在运行的 winc，由该进程切到打开该目录的窗口、新建窗口或
 /// 切到前台。
+///
+/// ohos（P4-A multiton）恒 `false`：每个 OS 窗口 = 一个 UIAbility 实例、全部实例共享一个
+/// 进程，移交成功后的 `process::exit` 会把整个进程（含其它存活实例）一起带走（2026-12-12
+/// 真机双实例 SIGABRT 实证：第二实例 forward_to_app 移交成功后 exit，进程内两实例同灭）。
+/// ohos 上每实例各自运行完整的编辑器栈，不交接、不退出。
 fn hand_over(args: &cli::Args, tokens: &instance::LaunchTokens) -> bool {
+    if cfg!(target_env = "ohos") {
+        return false;
+    }
     let targets = args.targets.iter().map(|t| cli::Target {
         path: instance::absolute(&t.path),
         ..t.clone()

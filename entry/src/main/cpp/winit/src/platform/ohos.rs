@@ -55,3 +55,10 @@ pub use crate::platform_impl::{
     set_current_slot, take_ime_cursor_area, MAX_SLOTS, MODIFIER_ALT, MODIFIER_CTRL,
     MODIFIER_SHIFT, MODIFIER_SUPER,
 };
+
+/// P4-A multiton (ohos)：槽位复用前清除该槽的事件循环已建标志（见
+/// `crate::event_loop::allow_event_loop_recreation`；胶水在重新派生同槽的
+/// winc-app 线程前调用，否则复用实例的 `build()` 得到 `RecreationAttempt`）。
+/// 仅 ohos 目标存在（宿主测试构建不编译根 crate 的该 fn）。
+#[cfg(target_env = "ohos")]
+pub use crate::event_loop::allow_event_loop_recreation;

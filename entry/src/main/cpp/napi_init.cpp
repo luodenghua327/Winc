@@ -1,10 +1,10 @@
 /*
  * napi_init.cpp — ArkTS ↔ native 桥（libentry.so 注册模块）。
  *
- * ABI v11（P4-A multiton）：实例级导出全部带 `slot` 首参（number，0..7）——
- * 槽位由 xcomp.cpp 槽表在 XComponent 注册时分配（WincRegisterXComponent 返回
- * 值），ArkTS 侧 Step 1 恒传 0（单实例），Step 3 起 EntryAbility 分配/传递。
- * 新增 releaseSlot(slot)：显式释放槽位（onDestroy 调用）。
+ * ABI v11（P4-A multiton）：实例级导出全部带 `slot` 首参（number，0..7）。
+ * 槽位契约（Step 3 起）：EntryAbility onCreate claimSlot() 预占槽号（无 slot
+ * 参，返回 0..7 / -1 表满）→ LocalStorage 传给页面 → XComponent id
+ * `winc_surface_<N>` 注册绑定 → onDestroy releaseSlot(slot) 归还。
  * fsProbe/activateUri 为进程级诊断，不带 slot。
  */
 #include "napi/native_api.h"
@@ -637,9 +637,24 @@ static napi_value DragDrop(napi_env env, napi_callback_info info)
  */
 
 /*
+ * claimSlot() -> number：预占实例槽（EntryAbility onCreate 调用，先于页面
+ * 加载——槽号经 LocalStorage 传给 Index；XComponent id `winc_surface_<N>`
+ * 携带同槽号，注册时绑定）。返回槽位号 0..7；表满返回 -1（调用方渲染上限
+ * 提示并跳过 native init）。
+ */
+static napi_value ClaimSlot(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    const uint32_t slot = WincClaimSlot();
+    napi_value result = nullptr;
+    napi_create_int32(env, slot >= WINC_MAX_SLOTS ? -1 : static_cast<int32_t>(slot), &result);
+    return result;
+}
+
+/*
  * releaseSlot(slot) -> number：显式释放 xcomp.cpp 槽表的实例槽（ArkTS
- * onDestroy 调用）。清路由键（component 指针）与该槽 surface/输入状态；
- * 重复释放幂等。返回 0 = 已释放/本就空闲；1 = slot 越界。
+ * onDestroy 调用）。清路由键（component 指针）、claimed 预占标记与该槽
+ * surface/输入状态；重复释放幂等。返回 0 = 已释放/本就空闲；1 = slot 越界。
  */
 static napi_value ReleaseSlot(napi_env env, napi_callback_info info)
 {
@@ -691,6 +706,7 @@ static napi_value Init(napi_env env, napi_value exports)
         {"dragLeave", nullptr, DragLeave, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"dragDrop", nullptr, DragDrop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"releaseSlot", nullptr, ReleaseSlot, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"claimSlot", nullptr, ClaimSlot, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
     return exports;

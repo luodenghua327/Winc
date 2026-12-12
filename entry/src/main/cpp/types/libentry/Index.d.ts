@@ -1,7 +1,8 @@
 /**
  * libentry.so 导出声明（ABI v11，P4-A multiton）。
- * 实例级导出全部带 `slot` 首参（0..7）：槽位由 native 槽表在 XComponent 注册时
- * 分配；Step 1 ArkTS 恒传 0（单实例），Step 3 起由 EntryAbility 分配/传递。
+ * 槽位契约（Step 3 起）：EntryAbility onCreate claimSlot() 预占槽号 →
+ * LocalStorage 传给页面 → XComponent id `winc_surface_<N>` 注册绑定 →
+ * onDestroy releaseSlot(slot) 归还。实例级导出全部带 `slot` 首参（0..7）。
  * fsProbe/activateUri 为进程级诊断，不带 slot。
  */
 
@@ -141,7 +142,14 @@ export const dragDrop: (slot: number, paths: Array<string>, x: number, y: number
 
 /**
  * 显式释放 native 实例槽（P4-A multiton；onDestroy 调用）。
- * 清槽位路由键与该槽 surface/输入状态；重复释放幂等。
+ * 清槽位路由键、claimed 预占标记与该槽 surface/输入状态；重复释放幂等。
  * @returns 0 = 已释放/本就空闲；1 = slot 越界
  */
 export const releaseSlot: (slot: number) => number;
+
+/**
+ * 预占 native 实例槽（P4-A Step 3；EntryAbility onCreate 调用，先于页面加载，
+ * 槽号经 LocalStorage 传给页面，XComponent id `winc_surface_<N>` 携带同槽号）。
+ * @returns 槽位号 0..7；-1 = 表满（页面渲染上限提示并跳过 native init）
+ */
+export const claimSlot: () => number;

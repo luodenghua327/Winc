@@ -135,8 +135,12 @@ pub extern "C" fn winc_ohos_set_env(name: *const c_char, value: *const c_char) -
 }
 
 /// 启动 winc-app 线程（幂等，每槽独立）。返回 0 = 该槽已在运行或本次成功
-/// 启动；1 = 该槽线程已结束（run 返回/panic，不自动重启）；2 = 派生失败；
-/// -1 = slot 越界（>= MAX_SLOTS）。
+/// 启动；2 = 派生失败；-1 = slot 越界（>= MAX_SLOTS）。
+///
+/// 槽位复用（P4-A Step 3）：已结束的线程（run 返回/panic）先 take + join
+/// 回收（已结束故 join 立即返回，持锁安全）再重新 spawn——同槽号新实例
+/// （onDestroy stopApp 注入 CloseRequested 退出旧线程 → releaseSlot 归还
+/// → 新实例 claim 同槽）可再次启动。运行中的线程不重启（幂等）。
 ///
 /// 线程闭包先做三处槽位注册再进 [`winc_app::run`]：本 crate 的呈现路由
 /// `CURRENT_SLOT`、`winc_app::ohos::set_current_slot`、winit-ohos 的
@@ -150,7 +154,18 @@ pub extern "C" fn winc_ohos_start_app(slot: u32) -> i32 {
     let mut threads = APP_THREADS.lock().unwrap_or_else(PoisonError::into_inner);
     let slot_entry = &mut threads[slot as usize];
     if let Some(handle) = slot_entry.as_ref() {
-        return if handle.is_finished() { 1 } else { 0 };
+        if !handle.is_finished() {
+            return 0;
+        }
+        // 槽位复用：回收已结束线程（已结束故 join 立即返回）后走下方重新 spawn
+        if let Some(finished) = slot_entry.take() {
+            let _ = finished.join();
+        }
+        // 同槽新实例会重建该槽的 EventLoop：清除 winit 的该槽已建标志
+        // （否则 build() 返回 RecreationAttempt → winc_app::run 里 exit(1)
+        // 带崩整个共享进程；2026-12-12 真机双实例实证）。新槽标志本为
+        // false，调用幂等无害。
+        winit_ohos::allow_event_loop_recreation(slot);
     }
     match std::thread::Builder::new()
         .name(format!("winc-app-{slot}"))

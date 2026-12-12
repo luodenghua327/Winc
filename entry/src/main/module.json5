@@ -18,6 +18,10 @@
     "abilities": [
       {
         "name": "EntryAbility",
+        // P4-A multiton：每 OS 窗口一个 UIAbility 实例（每实例一套单窗口编辑器栈）。
+        // singleton 会把二次启动折回既有实例；multiton 每次启动（桌面图标/文件打开/
+        // kind=3 新窗口 startAbility）都新建实例与窗口
+        "launchType": "multiton",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "description": "$string:EntryAbility_desc",
         "icon": "$media:layered_image",

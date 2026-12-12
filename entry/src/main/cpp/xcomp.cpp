@@ -6,9 +6,15 @@
  *
  * P4-A multiton（ABI v11）：每个 OH_NativeXComponent 分配一个实例槽
  * （[0, WINC_MAX_SLOTS)，component 指针即路由键——探针批真机实证
- * GetXComponentId 跨实例不唯一，不能作路由键，仅留日志）。surface/缓冲映射/
- * 修饰键自跟踪/鼠标按键/呈现计数全部按槽位隔离；槽位释放在 ArkTS onDestroy
- * 显式调用（WincReleaseSlot）。表满时新实例拒绝注册（仅日志，不崩溃）。
+ * GetXComponentId 跨实例不唯一，不能作路由键，仅用于槽号解析）。
+ * surface/缓冲映射/修饰键自跟踪/鼠标按键/呈现计数全部按槽位隔离。
+ *
+ * Step 3 槽位契约（claim → bind → release）：EntryAbility onCreate 先
+ * WincClaimSlot 预占槽号 N（ArkTS LocalStorage 传给页面），页面 XComponent
+ * id 携带同槽号（`winc_surface_<N>`），WincRegisterXComponent 解析 id 绑定
+ * 该槽（claimed 与否都绑——id 是页面侧槽位契约的权威表达，claim 只是提前
+ * 锁定编号防并发抢占）；onDestroy WincReleaseSlot 清 component 与 claimed
+ * 归还槽位。表满时新实例拒绝注册（仅日志，不崩溃）。
  *
  * 输入链：OH_NativeXComponent 原生回调（键盘/鼠标/触摸/滚轮）→ 槽位路由 →
  * render_bridge.h v11 C ABI（slot 首参）→ winit OHOS 后端全局事件队列 →
@@ -28,6 +34,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -43,6 +50,9 @@ constexpr uint32_t WINC_MOD_CTRL = 1;
 constexpr uint32_t WINC_MOD_SHIFT = 2;
 constexpr uint32_t WINC_MOD_ALT = 4;
 constexpr uint32_t WINC_MOD_SUPER = 8;
+
+/* XComponent id 槽号前缀（Index.ets：`winc_surface_${slot}`，槽位契约载体） */
+constexpr char WINC_SURFACE_ID_PREFIX[] = "winc_surface_";
 
 /*
  * buffer 映射缓存：API 26 起 BufferHandle.virAddr 不预映射，
@@ -68,6 +78,10 @@ constexpr int MAX_MAPPED = 8;
 struct InstanceSlot {
     /* 路由键（g_slotMutex 保护）；空闲槽为 nullptr */
     OH_NativeXComponent *component = nullptr;
+    /* 预占标记（g_slotMutex 保护）：claimSlot 置位（页面加载前锁定槽号），
+     * register 绑定组件时维持，releaseSlot 清零归还。仅 claimed 未绑定时
+     * 槽对 claimSlot 不可见（防两个 UIAbility 抢同号），对注册 id 绑定可见。 */
+    bool claimed = false;
     /* 呈现互斥（每槽独立，互不阻塞） */
     std::mutex mutex;
     /* surface 窗口（mutex 保护） */
@@ -190,7 +204,8 @@ void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window)
         return;
     }
     /* P4-A 探针批实证：idSize 为容量语义（传 sizeof 才能取回 id；传 0 恒空串）。
-     * id 跨 multiton 实例不唯一（两实例主面同为 winc_surface），仅作日志。 */
+     * Step 3 起 id 携带槽号（`winc_surface_<N>`）随槽唯一；此处仅日志（路由
+     * 已由注册时的 id 解析绑定，不依赖此处取值）。 */
     char id[OH_XCOMPONENT_ID_LEN_MAX + 1] = {0};
     uint64_t idSize = sizeof(id);
     OH_NativeXComponent_GetXComponentId(component, id, &idSize);
@@ -712,9 +727,51 @@ void WincSetScale(uint32_t slotIdx, double scale)
 }
 
 /*
- * 注册回调并分配实例槽（multiton：每 OH_NativeXComponent 一次）。
- * 槽表满（>WINC_MAX_SLOTS 个并发实例）时拒绝注册并返回 WINC_MAX_SLOTS：
- * 该实例无输入/呈现（超限拒绝仅日志，不崩溃——P4-A 计划约束）。
+ * 解析 XComponent id 携带的槽号（`winc_surface_<N>`，N 为 0..WINC_MAX_SLOTS-1
+ * 十进制）。可解析且合法返回槽号；其余（前缀不符/数字越界/尾随杂字符）返回 -1。
+ */
+int32_t ParseSurfaceIdSlot(const char *id)
+{
+    const size_t prefixLen = strlen(WINC_SURFACE_ID_PREFIX);
+    if (id == nullptr || strncmp(id, WINC_SURFACE_ID_PREFIX, prefixLen) != 0) {
+        return -1;
+    }
+    char *end = nullptr;
+    const unsigned long parsed = strtoul(id + prefixLen, &end, 10);
+    if (end == id + prefixLen || *end != '\0' || parsed >= WINC_MAX_SLOTS) {
+        return -1;
+    }
+    return static_cast<int32_t>(parsed);
+}
+
+/*
+ * 预占一个实例槽（P4-A Step 3：EntryAbility onCreate 调用，napi claimSlot）。
+ * 页面加载前锁定槽号（LocalStorage 传给页面），防两个 UIAbility 并发抢同号；
+ * 只置 claimed 标记，真正绑定路由键在 WincRegisterXComponent（页面 XComponent
+ * id 携带同槽号）。claimed 未绑定的槽对本函数不可见。
+ * 返回预占的槽位号；表满返回 WINC_MAX_SLOTS。
+ */
+uint32_t WincClaimSlot(void)
+{
+    std::lock_guard<std::mutex> lock(g_slotMutex);
+    for (uint32_t i = 0; i < WINC_MAX_SLOTS; i++) {
+        if (g_slots[i].component == nullptr && !g_slots[i].claimed) {
+            g_slots[i].claimed = true;
+            OH_LOG_INFO(LOG_APP, "claimSlot slot=%{public}u", i);
+            return i;
+        }
+    }
+    OH_LOG_ERROR(LOG_APP, "claimSlot: slot table full (%{public}d instances)", WINC_MAX_SLOTS);
+    return WINC_MAX_SLOTS;
+}
+
+/*
+ * 注册回调并绑定实例槽（multiton：每 OH_NativeXComponent 一次）。
+ * XComponent id 可解析出槽号（`winc_surface_<N>`）时绑定该槽（claim 预占过的
+ * 号在这里落到路由键——claimed 与否都绑，id 是页面侧槽位契约的权威表达）。
+ * id 指定槽已被其它组件占用 = 槽位契约破坏：拒绝注册（返回 WINC_MAX_SLOTS，
+ * 不抢占既有路由，日志留证）。id 不可解析（旧契约/异常 id）回退首个空闲
+ * 未预占槽。全表占满拒绝注册：该实例无输入/呈现（仅日志，不崩溃）。
  */
 uint32_t WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
 {
@@ -722,22 +779,50 @@ uint32_t WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
         return WINC_MAX_SLOTS;
     }
 
+    /* idSize 为容量语义（探针批实证：传 sizeof 才能取回 id；传 0 恒空串） */
+    char id[OH_XCOMPONENT_ID_LEN_MAX + 1] = {0};
+    uint64_t idSize = sizeof(id);
+    OH_NativeXComponent_GetXComponentId(nativeXComponent, id, &idSize);
+    const int32_t idSlot = ParseSurfaceIdSlot(id);
+
     uint32_t slotIdx = WINC_MAX_SLOTS;
+    bool contractViolation = false;
     {
         std::lock_guard<std::mutex> lock(g_slotMutex);
-        for (uint32_t i = 0; i < WINC_MAX_SLOTS; i++) {
-            if (g_slots[i].component == nullptr) {
-                g_slots[i].component = nativeXComponent;
-                slotIdx = i;
-                break;
+        if (idSlot >= 0) {
+            if (g_slots[idSlot].component == nullptr) {
+                g_slots[idSlot].component = nativeXComponent;
+                g_slots[idSlot].claimed = true;
+                slotIdx = static_cast<uint32_t>(idSlot);
+            } else {
+                /* id 指定槽已绑其它组件：不抢占（跨实例路由错乱比无路由更糟） */
+                contractViolation = true;
+            }
+        }
+        if (slotIdx == WINC_MAX_SLOTS && !contractViolation) {
+            /* 回退：首个空闲未预占槽（旧 id 契约/未 claim 的非常规入口） */
+            for (uint32_t i = 0; i < WINC_MAX_SLOTS; i++) {
+                if (g_slots[i].component == nullptr && !g_slots[i].claimed) {
+                    g_slots[i].component = nativeXComponent;
+                    g_slots[i].claimed = true;
+                    slotIdx = i;
+                    break;
+                }
             }
         }
     }
-    if (slotIdx == WINC_MAX_SLOTS) {
-        OH_LOG_ERROR(LOG_APP, "slot table full (%{public}d instances), reject register",
-                     WINC_MAX_SLOTS);
+    if (contractViolation) {
+        OH_LOG_ERROR(LOG_APP, "register rejected: id slot=%{public}d already bound (id=%{public}s)",
+                     idSlot, id);
         return WINC_MAX_SLOTS;
     }
+    if (slotIdx == WINC_MAX_SLOTS) {
+        OH_LOG_ERROR(LOG_APP, "slot table full (%{public}d instances), reject register id=%{public}s",
+                     WINC_MAX_SLOTS, id);
+        return WINC_MAX_SLOTS;
+    }
+    OH_LOG_INFO(LOG_APP, "register slot=%{public}u id=%{public}s (id-parsed=%{public}d)", slotIdx, id,
+                idSlot);
 
     static OH_NativeXComponent_Callback surfaceCallback;
     surfaceCallback.OnSurfaceCreated = OnSurfaceCreatedCB;
@@ -778,9 +863,11 @@ uint32_t WincRegisterXComponent(OH_NativeXComponent *nativeXComponent)
 
 /*
  * 显式释放实例槽（ArkTS onDestroy → napi releaseSlot）。
- * 先清路由键（之后的迟发回调在 SlotIndexOf 落空，安全丢弃），再在槽锁内清
- * surface/映射缓存。槽结构本身是静态数组元素，迟发的 WincPresentFrame(slot)
- * 拿到已清空槽只是 window==nullptr 早退（内存安全）。重复释放静默成功。
+ * 先清路由键与 claimed 预占标记（之后的迟发回调在 SlotIndexOf 落空，安全
+ * 丢弃；槽位重新对 claimSlot/注册回退可见），再在槽锁内清 surface/映射缓存。
+ * 槽结构本身是静态数组元素，迟发的 WincPresentFrame(slot) 拿到已清空槽只是
+ * window==nullptr 早退（内存安全）。重复释放静默成功（component 空且未预占
+ * 即视为本就空闲）。
  */
 uint32_t WincReleaseSlot(uint32_t slotIdx)
 {
@@ -791,10 +878,11 @@ uint32_t WincReleaseSlot(uint32_t slotIdx)
     InstanceSlot *slot = &g_slots[slotIdx];
     {
         std::lock_guard<std::mutex> lock(g_slotMutex);
-        if (slot->component == nullptr) {
+        if (slot->component == nullptr && !slot->claimed) {
             return 0; // 本就空闲：幂等
         }
         slot->component = nullptr;
+        slot->claimed = false;
     }
     {
         std::lock_guard<std::mutex> lock(slot->mutex);

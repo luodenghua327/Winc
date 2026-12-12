@@ -6,6 +6,11 @@
  * 实例槽（WINC_MAX_SLOTS 上限，component 指针即路由键）；surface/输入/呈现
  * 状态全部按槽位隔离。槽位释放在 ArkTS onDestroy 显式调用（WincReleaseSlot，
  * napi releaseSlot）。
+ *
+ * Step 3 槽位契约（claim → bind → release）：EntryAbility onCreate 先
+ * WincClaimSlot 预占槽号 N（LocalStorage 传给页面），页面 XComponent id 携带
+ * 同槽号（`winc_surface_<N>`），WincRegisterXComponent 按 id 绑定该槽；
+ * onDestroy WincReleaseSlot 清 component 与 claimed 归还槽位。
  */
 #ifndef XCOMP_H
 #define XCOMP_H
@@ -18,9 +23,20 @@
 #define WINC_MAX_SLOTS 8
 
 /*
+ * 预占一个实例槽（P4-A Step 3：EntryAbility onCreate 调用，napi claimSlot）。
+ * 只置 claimed 标记不绑组件——真正绑定路由键在 WincRegisterXComponent（页面
+ * XComponent id `winc_surface_<N>` 携带同槽号）。返回预占的槽位号；
+ * 表满返回 WINC_MAX_SLOTS（napi 侧转 -1，页面渲染上限提示）。
+ */
+uint32_t WincClaimSlot(void);
+
+/*
  * 注册 surface 生命周期 / 键盘 / 鼠标 / 滚轮 / 触摸回调并分配实例槽。
  * 每个 OH_NativeXComponent 调用一次（multiton：每实例各调一次）。
- * 返回分配的槽位号；表满返回 WINC_MAX_SLOTS（未注册回调）。
+ * XComponent id 可解析出槽号（`winc_surface_<N>`）时绑定该槽（槽位契约权威，
+ * 不论 claimed）；id 不可解析回退首个空闲未预占槽（旧契约兼容）。
+ * 返回绑定的槽位号；表满（或 id 指定槽已被其它组件占用）返回
+ * WINC_MAX_SLOTS（未注册回调）。
  */
 uint32_t WincRegisterXComponent(OH_NativeXComponent *nativeXComponent);
 

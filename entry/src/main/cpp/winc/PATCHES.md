@@ -378,4 +378,43 @@ thread-local 槽寻址（winc-ohos 派生线程时双注册 `winc_app::ohos::set
 | --- | --- | --- |
 | winc-app/src/ohos.rs | `pub const MAX_SLOTS: usize = 8` + `valid_slot()`；thread_local `CURRENT_SLOT: Cell<u32>` + `set_current_slot(u32)->bool`（越界拒 false）/`pub fn current_slot()`；三个全局静态改数组：`PICK_REQUESTS: [Mutex<Option<PickRequest>>; 8]`、`STARTUP_FOLDERS: [Mutex<Option<PathBuf>>; 8]`、`OPEN_REQUESTS: [Mutex<VecDeque<(OpenKind, String)>>; 8]`（`[const { ... }; 8]` 初始化）；胶水侧五入口加 `slot: u32` 首参（`poll_pick_request`/`pick_result`/`pick_failed`/`put_startup_folder`/`poll_open_request`，越界静默 None/no-op）；app 侧三入口改按线程槽寻址（`app_slot()`）；测试适配（`locked(&PICK_REQUESTS[0])` 等）+ 新测 `per_slot_state_is_isolated`（槽 1 独占：线程槽范围门/打开队列跨侧收发/兜底槽/胶水侧越界静默；完整面板生命周期仍在槽 0 由 `pick_slot_lifecycle` 覆盖——winit 每进程一个事件循环，代理不可再建）；模块 doc 补「实例槽位」段 | 同进程多实例下各实例的面板请求/工作区兜底/系统打开队列互不串扰；MAX_SLOTS 本 crate 自带（宿主测试时 winit 依赖编译无 cfg(test)，其 `platform::ohos` 不可达，不能导入）；越界静默丢弃维持 extern "C" 边界不 panic 契约 |
 
+## P4-A multiton Step 3（2026-12-12）：OpenKind 新窗口形态预留（kind=3）
+
+Step 3 的 winc-app 侧改动极小：系统打开桥队列新形态 [`OpenKind::NewWindow`]
+（C ABI 编码 3，render_bridge.h/ArkTS dispatchOpen 同步），通道复用既有
+`put_open_request`（pub(crate)，调用方接入留后续批——菜单/拖出标签）。
+ArkTS 分派：kind=3 → `context.startAbility`（multiton 新 UIAbility 实例），
+target（新窗口工作区路径）经 want `parameters.workspace` 传入。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/ohos.rs | `OpenKind` 增 `NewWindow` 变体（`code()`=3，doc 注明 P4-A Step 3 入口预留）；`open_queue_fifo_and_cap` 测试补形态编码契约断言（0/1/2/3）+ NewWindow 队列往返 | 新窗口动作（winc.rs:1271 门控的 ohos 分支）需经既有打开桥出 ArkTS——新形态先落协议与通道，调用方（菜单/拖出标签）后续批接入时零协议改动；往返测试钉住 kind=3 不被队列路径变形 |
+
+## P4-A multiton Step 3（2026-12-12）：ohos 关闭 hand_over 移交（双实例 SIGABRT 修复）
+
+真机双实例 smoke（multiton launchType，两 UIAbility 共享进程 26390）实证崩溃：
+第二实例链路 claimSlot slot=1 → register → surface created 全部正常，随后进程
+signal 6（SIGABRT，appspawn `exit with signal:6`）。llvm-addr2line 符号化（对
+`winc-ohos/target/aarch64-unknown-linux-ohos/release/libwinc_ohos.so`）：
+`exit` ← `std::process::exit` ← `winc_app::run` ← `winc_ohos_start_app` 派生线程。
+根因：`run()` 的 hand_over 块——ohos 无 CLI，`args` 恒空 → `new_instance`=
+false → 第二实例 `hand_over` 走 unix 段 `forward_to_app`（instance.rs:495）连上
+第一实例的 winc-instance socket 监听并移交成功，随后 `process::exit` 从线程杀
+掉整个进程（两实例同灭，进程内任何 exit 都是全灭）。第一实例启动时无监听者 →
+hand_over false → 正常。修复：`hand_over` 函数体首行 `cfg!(target_env = "ohos")`
+早退 `false`（fork 既有 `cfg!` 控制流先例：winc-backend/remote.rs:1118）——P4-A
+每实例各自运行完整编辑器栈，桌面单实例移交语义不适用。取 `#[cfg]` 整体裁块方案
+的替代原因：调用点裁块会让 unix 移交链（`forward_to_app`/`forward_to`/共享侧
+`deliver`/`encode` 系/`forwarded`）在 ohos 全量 dead_code 警告（14 条，基线 5
+条）。`listen_for_launches` 保持不动（AppLock 获取失败时优雅 return；第一实例
+仍绑 winc-instance 监听，on ohos 再无发送方，仅闲置）。宿主单测
+`cargo test -p winc-app --lib`：1005 通过；ohos 目标检查回基线 5 条警告。
+崩溃现场证据：`docs/tests/evidence/20261212-174500-p4a-multiton-impl-step3/`。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/lib.rs | `hand_over` 函数体首行 `if cfg!(target_env = "ohos") { return false; }` + doc 注明 multiton 语义与崩溃实证；调用点保持原样 | ohos multiton 多实例共享进程：移交成功后的 `process::exit` 终止进程内全部实例（真机 SIGABRT）；第二实例经此路径必死（args 恒空 → 必走移交）。早退后第二实例跳过交接直接运行完整编辑器栈；`cfg!` 而非裁块：避免 unix 移交链 9 条新增 dead_code 警告 |
+
+
+
 

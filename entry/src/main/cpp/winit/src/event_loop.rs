@@ -66,7 +66,31 @@ pub struct EventLoopBuilder<T: 'static> {
     _p: PhantomData<T>,
 }
 
+// P4-A multiton (ohos): the once-guard is per instance slot — every OS window
+// is one app instance (one UIAbility) with its own event-loop thread, and
+// building the loops of different slots in one process is the intended multiton
+// case (upstream's process-wide guard turned the second instance's `build()`
+// into `RecreationAttempt`, which winc-app answers with `process::exit(1)` —
+// killing every instance in the shared process; verified on device
+// 2026-12-12). The slot's flag is cleared by [`allow_event_loop_recreation`]
+// when the glue recycles a slot whose previous instance has ended. All other
+// platforms keep the process-wide once-guard.
+#[cfg(target_env = "ohos")]
+static EVENT_LOOP_CREATED: [AtomicBool; platform_impl::MAX_SLOTS as usize] = [const {
+    AtomicBool::new(false)
+}; platform_impl::MAX_SLOTS as usize];
+#[cfg(not(target_env = "ohos"))]
 static EVENT_LOOP_CREATED: AtomicBool = AtomicBool::new(false);
+
+/// P4-A multiton (ohos)：清除 `slot` 的事件循环已建标志。槽位复用时（旧实例
+/// 线程已结束回收、同槽新实例即将重建该槽的 `EventLoop`）由胶水在重新派生前
+/// 调用；越界槽静默忽略。
+#[cfg(target_env = "ohos")]
+pub fn allow_event_loop_recreation(slot: u32) {
+    if let Some(flag) = EVENT_LOOP_CREATED.get(slot as usize) {
+        flag.store(false, Ordering::Relaxed);
+    }
+}
 
 impl EventLoopBuilder<()> {
     /// Start building a new event loop.
@@ -115,7 +139,14 @@ impl<T> EventLoopBuilder<T> {
     pub fn build(&mut self) -> Result<EventLoop<T>, EventLoopError> {
         let _span = tracing::debug_span!("winit::EventLoopBuilder::build").entered();
 
-        if EVENT_LOOP_CREATED.swap(true, Ordering::Relaxed) {
+        // P4-A multiton (ohos): guard the loop thread's own slot (the glue set
+        // it via `set_current_slot` before spawning); cross-slot creation is
+        // legal and each slot builds at most one loop per instance lifetime.
+        #[cfg(target_env = "ohos")]
+        let created = &EVENT_LOOP_CREATED[platform_impl::current_slot() as usize];
+        #[cfg(not(target_env = "ohos"))]
+        let created = &EVENT_LOOP_CREATED;
+        if created.swap(true, Ordering::Relaxed) {
             return Err(EventLoopError::RecreationAttempt);
         }
 

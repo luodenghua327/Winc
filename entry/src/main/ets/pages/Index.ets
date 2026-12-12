@@ -24,6 +24,15 @@
 // （fire-and-forget，无回投），真实成败本页 hilog + toast 承接。
 // 上下文取 AbilityContextStore（getHostContext 只有基类）。
 //
+// P4-A multiton（Step 3）：槽位由 EntryAbility onCreate claimSlot 预占，经
+// LocalStorage（loadContent 共享存储）传入本页——探针批实证静态成员会被
+// multiton 后实例覆盖，槽位必须随实例传递。XComponent id 携带同槽号
+//（`winc_surface_<N>`），xcomp.cpp 注册时按 id 绑定该槽（component 路由）。
+// kind=3 新窗口（入口预留）：dispatchOpen → startAbility 派生新 UIAbility
+// 实例（launchType=multiton），target（新窗口工作区路径）经 want
+// parameters.workspace 传入，新实例优先于最近工作区恢复（同进程授权已激活）。
+// 槽位取不到（<0，表满或 LocalStorage 未注入）渲染上限提示并跳过全部 native init。
+//
 // IME 桥（US5，T024）：系统输入法框架自定义编辑通道（T023 双 spike 定论，
 // plan.md D6 升级条款）。InputMethodController.attachWithUIContext 绑定本窗口为
 // 输入法客户端（无编辑框依赖），on('insertText')/on('deleteLeft') →
@@ -68,6 +77,9 @@ const OPEN_POLL_INTERVAL_MS: number = 300;
 const OPEN_KIND_URL: number = 0;
 const OPEN_KIND_FILE: number = 1;
 const OPEN_KIND_REVEAL: number = 2;
+// 新窗口（P4-A Step 3 入口预留）：multiton 新 UIAbility 实例，
+// target = 新窗口工作区路径（want parameters.workspace 传入）
+const OPEN_KIND_NEW_WINDOW: number = 3;
 // 用默认应用查看数据的 Want action（wantConstant.ACTION_VIEW_DATA 的值；
 // 常量本体 API 9 起废弃不再导出，action 字符串仍是系统标准）
 const WANT_ACTION_VIEW_DATA: string = 'ohos.want.action.viewData';
@@ -117,12 +129,36 @@ struct Index {
   // P4-B 拖放桥：onDragMove 高频节流（逐帧 ~8ms/120Hz），hover 转发限 ~60Hz
   //（16ms 间隔；enter 不节流立即转发）
   private dragHoverLastMs: number = 0;
-  // P4-A multiton（ABI v11）：本实例的 native 槽位。Step 1 恒 0（单实例语义
-  // 零变化）；Step 3 起 EntryAbility 分配槽位并经页面参数传入（探针批实证：
-  // 静态 Store 会被 multiton 后实例覆盖，槽位必须随实例传递）
+  // P4-A multiton（ABI v11）：本实例的 native 槽位。EntryAbility onCreate
+  // claimSlot 预占后经 LocalStorage（loadContent 共享存储）传入（探针批实证：
+  // 静态 Store 会被 multiton 后实例覆盖，槽位必须随实例传递）；<0 = 表满/
+  // 未注入 → 上限提示 UI，跳过 native init
   private nativeSlot: number = 0;
 
   aboutToAppear(): void {
+    // P4-A Step 3：从 EntryAbility 经 loadContent(path, storage) 注入的共享
+    // LocalStorage 取槽位与新窗口工作区（getSharedLocalStorage 模拟器/实机有效，
+    // Previewer 不生效；取不到按表满处理，渲染上限提示）
+    const shared: LocalStorage | undefined = this.getUIContext().getSharedLocalStorage();
+    let storedSlot: number = -1;
+    let startupWorkspace: string = '';
+    if (shared !== undefined) {
+      const slotValue: number | undefined = shared.get<number>('slot');
+      if (slotValue !== undefined) {
+        storedSlot = slotValue;
+      }
+      const workspaceValue: string | undefined = shared.get<string>('workspace');
+      if (workspaceValue !== undefined) {
+        startupWorkspace = workspaceValue;
+      }
+    }
+    this.nativeSlot = storedSlot;
+    hilog.info(0x0057, 'winc.p1',
+      'Index slot=%{public}d workspace=%{public}s', this.nativeSlot, startupWorkspace);
+    if (this.nativeSlot < 0) {
+      hilog.error(0x0057, 'winc.p1', 'no instance slot (full or no shared storage), over-limit page');
+      return;
+    }
     // T033：getContext(this) 已废弃 → UIContext 宿主 Context（@Entry 宿主恒有
     // Context，真机冒烟验证通过；undefined 为理论分支，保守拒绝启动并留痕）
     const context: Context | undefined = this.getUIContext().getHostContext();
@@ -134,38 +170,47 @@ struct Index {
     const density: number = display.getDefaultDisplaySync().densityPixels;
     // P4-B 拖放桥同源换算（DragEvent.getWindowX/Y 单位 vp）
     this.displayDensity = density;
-    // T016：最近授权工作区（无原生现场时兜底；P0 踩坑：@State/install -r 均不持久）
-    const recentWorkspace: string = this.loadRecentWorkspace(context);
-    const recentUri: string = this.loadRecentWorkspaceUri(context);
-    if (recentWorkspace !== '') {
-      // T016/T017：持久化授权只入库不生效——启动恢复前须按 URI 激活（hmmac），否则
-      // 工作区树 opendir EPERM 空树。激活失败（授权被系统/用户撤销等）降级：不恢复现场。
-      if (recentUri !== '') {
-        const activateStatus: number = activateUri(recentUri);
-        hilog.info(0x0057, 'winc.p1', 'startup activateUri status=%{public}d', activateStatus);
-        if (activateStatus === 0) {
-          setStartupFolder(this.nativeSlot, recentWorkspace);
+    // P4-A Step 3：新窗口请求的工作区（kind=3 startAbility → want
+    // parameters.workspace → LocalStorage）——同进程会话（菜单/拖出标签新窗口，
+    // 调用方后续批接入），目录授权已在进程内激活，直接 setStartupFolder
+    // 优先于最近工作区恢复（既有路径复用）
+    if (startupWorkspace !== '') {
+      setStartupFolder(this.nativeSlot, startupWorkspace);
+      hilog.info(0x0057, 'winc.p1', 'new-window startup workspace=%{public}s', startupWorkspace);
+    } else {
+      // T016：最近授权工作区（无原生现场时兜底；P0 踩坑：@State/install -r 均不持久）
+      const recentWorkspace: string = this.loadRecentWorkspace(context);
+      const recentUri: string = this.loadRecentWorkspaceUri(context);
+      if (recentWorkspace !== '') {
+        // T016/T017：持久化授权只入库不生效——启动恢复前须按 URI 激活（hmmac），否则
+        // 工作区树 opendir EPERM 空树。激活失败（授权被系统/用户撤销等）降级：不恢复现场。
+        if (recentUri !== '') {
+          const activateStatus: number = activateUri(recentUri);
+          hilog.info(0x0057, 'winc.p1', 'startup activateUri status=%{public}d', activateStatus);
+          if (activateStatus === 0) {
+            setStartupFolder(this.nativeSlot, recentWorkspace);
+          } else {
+            // 撤销授权降级（spec Edge Cases）：明确提示并引导重新授权，不崩溃不静默
+            this.authLostNotice = true;
+            hilog.warn(0x0057, 'winc.p1',
+              'recent workspace authorization lost (activate=%{public}d), prompt re-auth', activateStatus);
+          }
         } else {
-          // 撤销授权降级（spec Edge Cases）：明确提示并引导重新授权，不崩溃不静默
-          this.authLostNotice = true;
-          hilog.warn(0x0057, 'winc.p1',
-            'recent workspace authorization lost (activate=%{public}d), prompt re-auth', activateStatus);
+          // 旧版本只存了路径：按原行为恢复（树可能因授权未激活为空）
+          setStartupFolder(this.nativeSlot, recentWorkspace);
         }
-      } else {
-        // 旧版本只存了路径：按原行为恢复（树可能因授权未激活为空）
-        setStartupFolder(this.nativeSlot, recentWorkspace);
+        // T017 诊断：应用进程内 stat + read_dir 最近工作区（空树排查）
+        const entries: number = fsProbe(recentWorkspace);
+        hilog.info(0x0057, 'winc.p1', 'Index fsProbe recentWorkspace entries=%{public}d', entries);
       }
-      // T017 诊断：应用进程内 stat + read_dir 最近工作区（空树排查）
-      const entries: number = fsProbe(recentWorkspace);
-      hilog.info(0x0057, 'winc.p1', 'Index fsProbe recentWorkspace entries=%{public}d', entries);
     }
     // T017 诊断：P0 M5 授权目录（昨日 persistPermission 记录仍在）对照探测
     const p0Entries: number = fsProbe('/storage/Users/currentUser/1');
     hilog.info(0x007, 'winc.p1', 'Index fsProbe p0dir entries=%{public}d', p0Entries);
     // filesDir 作为 HOME：winc 配置/状态/最近列表/备份都落应用沙箱
     const status: number = startApp(this.nativeSlot, density, context.filesDir);
-    hilog.info(0x0057, 'winc.p1', 'Index startApp status=%{public}d density=%{public}f recent=%{public}s',
-      status, density, recentWorkspace);
+    hilog.info(0x0057, 'winc.p1', 'Index startApp status=%{public}d density=%{public}f slot=%{public}d',
+      status, density, this.nativeSlot);
     // US2：文件面板请求轮询（winc-app 就绪前后皆可：请求入槽先于轮询只是晚一拍处理）
     this.pickPollTimer = setInterval((): void => {
       this.pollPickRequest();
@@ -627,11 +672,13 @@ struct Index {
     this.dispatchOpen(request);
   }
 
-  /** 按请求 kind 分派：0=链接 openLink；1=文件 viewData 默认应用；2=定位推父目录。 */
+  /** 按请求 kind 分派：0=链接 openLink；1=文件 viewData 默认应用；2=定位推父目录；
+   * 3=新窗口（multiton startAbility，want 带工作区路径）。 */
   private async dispatchOpen(request: WincOpenRequest): Promise<void> {
     // getHostContext() 只暴露基类 Context（openLink/startAbility 不可见），
-    // 取 EntryAbility 注入的强类型上下文
-    const context: common.UIAbilityContext | null = AbilityContextStore.get();
+    // 取 EntryAbility 注入的强类型上下文（P4-A Step 3：按本实例槽位键控，
+    // multiton 多实例并存互不覆盖）
+    const context: common.UIAbilityContext | null = AbilityContextStore.get(this.nativeSlot);
     if (context === null) {
       hilog.error(0x0057, 'winc.p1', 'dispatchOpen no UIAbilityContext, drop kind=%{public}d', request.kind);
       this.openFailedToast(request.target);
@@ -657,6 +704,18 @@ struct Index {
         };
         hilog.info(0x0057, 'winc.p1', 'dispatchOpen reveal dirUri=%{public}s', dirUri);
         await context.openLink(FM_OPEN_DIRECTORY_LINK, options);
+      } else if (request.kind === OPEN_KIND_NEW_WINDOW) {
+        // P4-A Step 3（入口预留）：新窗口 = startAbility 派生新 UIAbility 实例
+        //（launchType=multiton，系统为每次启动新建窗口）；target（新窗口工作区
+        // 路径）经 want parameters.workspace 传入，新实例 EntryAbility 提取后
+        // 优先于最近工作区恢复。bundleName/abilityName 取自身（不硬编码）。
+        const want: Want = {
+          bundleName: context.abilityInfo.bundleName,
+          abilityName: context.abilityInfo.name,
+          parameters: { 'workspace': request.target }
+        };
+        hilog.info(0x0057, 'winc.p1', 'dispatchOpen new-window workspace=%{public}s', request.target);
+        await context.startAbility(want);
       } else {
         hilog.warn(0x0057, 'winc.p1', 'dispatchOpen unknown kind=%{public}d', request.kind);
       }
@@ -801,37 +860,58 @@ struct Index {
 
   build() {
     Stack() {
-      // 全屏渲染面：layoutWeight 占满（P0 踩坑：禁 flexGrow）
-      XComponent({ id: 'winc_surface', type: XComponentType.SURFACE, libraryname: 'entry' })
-        .layoutWeight(1)
-        .width('100%')
-        .height('100%')
-        .focusable(true)
-        // 键盘事件只派发给持有 ArkUI 焦点的节点（OH_NativeXComponent key 回调），页面加载
-        // 时默认给出焦点；Picker/后台切回等丢焦后由 onPageShow 重新请求
-        .defaultFocus(true)
-        .id('winc_surface_node')
-        // 滚轮/触摸板双指轴事件（API 17+）：XComponent 原生 RegisterUIInputEventCallback
-        // 的轴回调在真机上从未触发（ArkUI 轴事件 hit-test TTHRTI 为空，无响应节点），
-        // ArkTS 侧挂 onAxisEvent 让节点进入轴响应命中链；是否因此打通原生回调待真机验证
-        .onAxisEvent((event: AxisEvent): void => {
-          hilog.info(0x0057, 'winc.p1', 'arkts axis action=%{public}d vertical=%{public}f step=%{public}d',
-            event.action, event.getVerticalAxisValue(), event.scrollStep ?? -1);
-        })
-        // P4-B 拖放桥：ArkTS 通用拖放事件（native 路线 106103 不可行，见方法注释）。
-        // 真机实证 XComponent 层独占命中拖放 hit-test（外层 Stack 同挂 0 次，已移除）
-        .onDragEnter((event: DragEvent): void => {
-          this.forwardDragHover(event, true);
-        })
-        .onDragMove((event: DragEvent): void => {
-          this.forwardDragHover(event, false);
-        })
-        .onDragLeave((event: DragEvent): void => {
-          this.forwardDragLeave();
-        })
-        .onDrop((event: DragEvent): void => {
-          this.forwardDragDrop(event);
-        })
+      // P4-A Step 3：槽位 <0（claimSlot 表满/LocalStorage 未注入）→ 上限提示，
+      // 不建 XComponent（无 native 注册；id 模板串也无从生成）
+      if (this.nativeSlot < 0) {
+        Column({ space: 8 }) {
+          Text('窗口数量已达上限')
+            .fontSize(16)
+            .fontColor('#e0e0e0')
+          Text('最多同时打开 8 个窗口，请关闭部分窗口后重试。')
+            .fontSize(12)
+            .fontColor('#9e9e9e')
+        }
+        .alignItems(HorizontalAlign.Center)
+        .padding({ left: 24, right: 24, top: 20, bottom: 20 })
+        .borderRadius(10)
+        .backgroundColor('rgba(24,24,24,0.94)')
+        .border({ width: 1, color: 'rgba(158,158,158,0.4)' })
+      } else {
+        // 全屏渲染面：layoutWeight 占满（P0 踩坑：禁 flexGrow）。
+        // P4-A Step 3：constructor id 携带本实例槽号（`winc_surface_<N>`）——
+        // xcomp.cpp 注册时按 id 解析绑定该槽（component 路由，与 claimSlot
+        // 同号；焦点 id 'winc_surface_node' 不变）
+        XComponent({ id: `winc_surface_${this.nativeSlot}`, type: XComponentType.SURFACE, libraryname: 'entry' })
+          .layoutWeight(1)
+          .width('100%')
+          .height('100%')
+          .focusable(true)
+          // 键盘事件只派发给持有 ArkUI 焦点的节点（OH_NativeXComponent key 回调），页面加载
+          // 时默认给出焦点；Picker/后台切回等丢焦后由 onPageShow 重新请求
+          .defaultFocus(true)
+          .id('winc_surface_node')
+          // 滚轮/触摸板双指轴事件（API 17+）：XComponent 原生 RegisterUIInputEventCallback
+          // 的轴回调在真机上从未触发（ArkUI 轴事件 hit-test TTHRTI 为空，无响应节点），
+          // ArkTS 侧挂 onAxisEvent 让节点进入轴响应命中链；是否因此打通原生回调待真机验证
+          .onAxisEvent((event: AxisEvent): void => {
+            hilog.info(0x0057, 'winc.p1', 'arkts axis action=%{public}d vertical=%{public}f step=%{public}d',
+              event.action, event.getVerticalAxisValue(), event.scrollStep ?? -1);
+          })
+          // P4-B 拖放桥：ArkTS 通用拖放事件（native 路线 106103 不可行，见方法注释）。
+          // 真机实证 XComponent 层独占命中拖放 hit-test（外层 Stack 同挂 0 次，已移除）
+          .onDragEnter((event: DragEvent): void => {
+            this.forwardDragHover(event, true);
+          })
+          .onDragMove((event: DragEvent): void => {
+            this.forwardDragHover(event, false);
+          })
+          .onDragLeave((event: DragEvent): void => {
+            this.forwardDragLeave();
+          })
+          .onDrop((event: DragEvent): void => {
+            this.forwardDragDrop(event);
+          })
+      }
 
       if (ENABLE_DEBUG_PANEL) {
         Column({ space: 6 }) {

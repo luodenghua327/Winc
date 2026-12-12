@@ -42,9 +42,9 @@ uint32_t winc_ohos_version(void);
 int32_t winc_ohos_set_env(const char *name, const char *value);
 
 /*
- * app 生命周期（按槽位；Step 1 仅 slot 0 完整可用）：
- *   0 = 运行中/已启动；1 = 线程已结束；2 = 派生失败；3 = 槽位暂不支持
- *   （Step 1 单实例）；-1 = slot 越界（>= WINC_MAX_SLOTS，仅日志不崩溃）
+ * app 生命周期（按槽位）：0 = 运行中/已启动（已结束线程被回收重启——
+ * P4-A Step 3 槽位复用）；2 = 派生失败；-1 = slot 越界（>= WINC_MAX_SLOTS，
+ * 仅日志不崩溃）
  */
 int32_t winc_ohos_start_app(uint32_t slot);
 uint32_t winc_ohos_app_running(uint32_t slot);
@@ -164,6 +164,9 @@ int32_t winc_ohos_set_startup_folder(uint32_t slot, const char *path);
  *   out_kind:   0=链接（http/https/mailto → openLink/默认应用）
  *               1=文件（startAbility viewData 用默认应用打开）
  *               2=定位（文件管理器中显示；out_target 为原文件路径，父目录由 ArkTS 推导）
+ *               3=新窗口（P4-A Step 3 预留：multiton 新 UIAbility 实例，
+ *               out_target 为新窗口工作区路径，ArkTS startAbility 经 want
+ *               parameters.workspace 传入；调用方接入留后续批）
  *   out_target: UTF-8 NUL 结尾的目标（URL 或本地路径）
  *   返回 1 = 有请求（出参已填好）；0 = 无待处理请求/参数为空
  */

@@ -189,7 +189,8 @@ pub fn take_startup_folder() -> Option<PathBuf> {
     locked(&STARTUP_FOLDERS[app_slot()]).take()
 }
 
-/// 系统打开请求的形态：ArkTS 侧的分派依据（render_bridge.h：0=链接、1=文件、2=定位）。
+/// 系统打开请求的形态：ArkTS 侧的分派依据（render_bridge.h：0=链接、1=文件、
+/// 2=定位、3=新窗口）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenKind {
     /// 用系统默认应用打开链接（http/https/mailto → 浏览器/邮件应用）。
@@ -198,6 +199,12 @@ pub enum OpenKind {
     File,
     /// 在系统文件管理器中显示（打开所在目录；目标传原文件路径，父目录由 ArkTS 推导）。
     Reveal,
+    /// 新开一个应用窗口（multiton 新 UIAbility 实例；target 为新窗口的工作区
+    /// 路径，经 want `parameters.workspace` 传入，新实例启动后
+    /// `setStartupFolder` 既有路径复用）。P4-A Step 3 仅入口预留：入队通道
+    /// （[`put_open_request`]）与 ArkTS 分派已就绪，菜单/拖出标签的调用方接
+    /// 入留后续批。
+    NewWindow,
 }
 
 impl OpenKind {
@@ -207,6 +214,7 @@ impl OpenKind {
             OpenKind::Url => 0,
             OpenKind::File => 1,
             OpenKind::Reveal => 2,
+            OpenKind::NewWindow => 3,
         }
     }
 }
@@ -324,14 +332,21 @@ mod tests {
         assert_eq!(take_startup_folder(), Some(PathBuf::from("/data/restore")));
     }
 
-    /// P3 系统打开桥队列：FIFO 出队 + 容量截断（丢最旧）。
+    /// P3 系统打开桥队列：FIFO 出队 + 容量截断（丢最旧）+ 新窗口形态编码。
     ///
     /// 单个测试函数覆盖全部行为（静态队列被同模块测试并行访问会互相干扰）：
     /// 1. 空队列出 `None`；
     /// 2. 先入先出，出尽后回 `None`；
-    /// 3. 队列满（[`OPEN_QUEUE_CAP`]）后再入队丢最旧，尾部的最新请求保留。
+    /// 3. 队列满（[`OPEN_QUEUE_CAP`]）后再入队丢最旧，尾部的最新请求保留；
+    /// 4. [`OpenKind::NewWindow`]（P4-A Step 3）经队列往返且 `code()` 为 3
+    ///    （kind=3 入口预留，调用方接入留后续批）。
     #[test]
     fn open_queue_fifo_and_cap() {
+        // 0. 形态编码契约（render_bridge.h：0/1/2/3）。
+        assert_eq!(OpenKind::Url.code(), 0);
+        assert_eq!(OpenKind::File.code(), 1);
+        assert_eq!(OpenKind::Reveal.code(), 2);
+        assert_eq!(OpenKind::NewWindow.code(), 3);
         // 1. 空队列。
         assert_eq!(poll_open_request(0), None);
         // 2. FIFO。
@@ -346,6 +361,14 @@ mod tests {
             Some((OpenKind::File, "/storage/Users/a.rs".into()))
         );
         assert_eq!(poll_open_request(0), None, "出尽");
+        // 4. 新窗口形态（kind=3）：队列往返不变形（入口预留，ArkTS 按 kind=3
+        //    startAbility 新实例，target=新窗口工作区路径）。
+        put_open_request(OpenKind::NewWindow, "/storage/Users/new-workspace".into());
+        assert_eq!(
+            poll_open_request(0),
+            Some((OpenKind::NewWindow, "/storage/Users/new-workspace".into()))
+        );
+        assert_eq!(poll_open_request(0), None);
         // 3. 容量截断：填满后再入队，最旧的被挤掉，最新的保留在队尾。
         for index in 0..OPEN_QUEUE_CAP {
             put_open_request(OpenKind::File, format!("/f{index}"));
