@@ -360,3 +360,22 @@ hmdfs（`/storage/Users`）上建立成功（`reliable=true`）且对跨应用�
   （raw=0），被 xcomp.cpp 的 modifiers heal 误清——只影响测试注入，真键盘正常；
   设备场景脚本注入组合键（如 Ctrl+O）会失效，需用真键盘或单键注入。
 
+## P4-A multiton Step 2（2026-12-12）：winc-app ohos 桥 per-slot 化（面板槽/兜底槽/打开队列按槽隔离）
+
+P4-A 多实例批（每 OS 窗口 = 一个 UIAbility = 一套单窗口编辑器栈，winc.rs:1271
+ohos 门控保持不动）Step 2 的 winc-app 侧：本文件（P1 新增）的全局单份状态改
+`[MAX_SLOTS]`（8，与 xcomp.h `WINC_MAX_SLOTS`、winit-ohos `MAX_SLOTS`、
+winc-ohos `MAX_SLOTS` 四处手工同步——winc-app 不能从 winit 导入：宿主测试时
+winit 依赖编译无 cfg(test)，`platform::ohos` 不可达）。调用方分两侧：胶水侧
+（winc-ohos，C ABI 线程）显式 `slot` 首参，app 侧（winc-app 槽位线程）按
+thread-local 槽寻址（winc-ohos 派生线程时双注册 `winc_app::ohos::set_current_slot`
++ winit-ohos `set_current_slot`）。app 侧入口（`put_pick_request`/
+`take_startup_folder`/`put_open_request`）签名不变——files.rs/system.rs/run()
+零改动。宿主单测 `cargo test -p winc-app --lib`：1005 通过（+1
+`per_slot_state_is_isolated`）。
+
+| 文件 | 改动 | 原因 |
+| --- | --- | --- |
+| winc-app/src/ohos.rs | `pub const MAX_SLOTS: usize = 8` + `valid_slot()`；thread_local `CURRENT_SLOT: Cell<u32>` + `set_current_slot(u32)->bool`（越界拒 false）/`pub fn current_slot()`；三个全局静态改数组：`PICK_REQUESTS: [Mutex<Option<PickRequest>>; 8]`、`STARTUP_FOLDERS: [Mutex<Option<PathBuf>>; 8]`、`OPEN_REQUESTS: [Mutex<VecDeque<(OpenKind, String)>>; 8]`（`[const { ... }; 8]` 初始化）；胶水侧五入口加 `slot: u32` 首参（`poll_pick_request`/`pick_result`/`pick_failed`/`put_startup_folder`/`poll_open_request`，越界静默 None/no-op）；app 侧三入口改按线程槽寻址（`app_slot()`）；测试适配（`locked(&PICK_REQUESTS[0])` 等）+ 新测 `per_slot_state_is_isolated`（槽 1 独占：线程槽范围门/打开队列跨侧收发/兜底槽/胶水侧越界静默；完整面板生命周期仍在槽 0 由 `pick_slot_lifecycle` 覆盖——winit 每进程一个事件循环，代理不可再建）；模块 doc 补「实例槽位」段 | 同进程多实例下各实例的面板请求/工作区兜底/系统打开队列互不串扰；MAX_SLOTS 本 crate 自带（宿主测试时 winit 依赖编译无 cfg(test)，其 `platform::ohos` 不可达，不能导入）；越界静默丢弃维持 extern "C" 边界不 panic 契约 |
+
+

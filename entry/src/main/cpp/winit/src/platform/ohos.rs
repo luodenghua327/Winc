@@ -36,12 +36,22 @@
 //! the system suppresses real mouse events) + `HoveredFile` (starts file_drop's
 //! 60 Hz drop-zone tracking); drop synthesises `CursorMoved` for an exact drop
 //! point, then one `DroppedFile` per path (upstream multi-file semantics).
+//!
+//! # Instance slots (P4-A multiton, ABI v11 Step 2)
+//!
+//! Multiple app instances (one per OS window / UIAbility) share one process, each
+//! with its own event-loop thread. Every injection entry point takes the instance
+//! `slot` as its first parameter (out-of-range slots are dropped silently), and
+//! the glue sets each loop thread's slot through [`set_current_slot`] before the
+//! loop is built; [`current_slot`] reports it (default 0). [`MAX_SLOTS`] is the
+//! slot upper bound (matches `WINC_MAX_SLOTS` in xcomp.h).
 
 pub use crate::platform_impl::{
-    attach_native_window, detach_native_window, inject_close_requested, inject_cursor_moved,
-    inject_drag_drop, inject_drag_hover, inject_drag_leave, inject_focused, inject_ime_commit,
-    inject_ime_delete_left, inject_ime_enter, inject_keyboard_event, inject_modifiers,
-    inject_mouse_input, inject_mouse_wheel, inject_resized, inject_resumed,
+    attach_native_window, current_slot, detach_native_window, inject_close_requested,
+    inject_cursor_moved, inject_drag_drop, inject_drag_hover, inject_drag_leave, inject_focused,
+    inject_ime_commit, inject_ime_delete_left, inject_ime_enter, inject_keyboard_event,
+    inject_modifiers, inject_mouse_input, inject_mouse_wheel, inject_resized, inject_resumed,
     inject_scale_factor, inject_suspended, inject_touch, is_focused, is_ime_allowed,
-    take_ime_cursor_area, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_SUPER,
+    set_current_slot, take_ime_cursor_area, MAX_SLOTS, MODIFIER_ALT, MODIFIER_CTRL,
+    MODIFIER_SHIFT, MODIFIER_SUPER,
 };

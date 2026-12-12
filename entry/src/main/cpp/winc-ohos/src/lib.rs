@@ -21,14 +21,14 @@
 //!   ime_commit/ime_delete_left 把框架通道 insertText/deleteLeft 喂回
 //!   winit（Ime::Commit / 合成 BACKSPACE）。
 //!
-//! ## 多实例槽位（P4-A multiton，ABI v11，Step 1）
+//! ## 多实例槽位（P4-A multiton，ABI v11）
 //!
 //! 实例级入口全部带 `slot` 首参（xcomp.cpp 槽表分配，component 指针路由）。
-//! 本批（Step 1）Rust 侧状态仍单份：**仅 slot 0 完整可用**（`start_app` 对
-//! 其他槽位返回 3「暂不支持」），其余入口对 slot 只做范围校验（越界返回
-//! -1/0，仅日志不崩溃）后按单实例语义处理。Step 2 将把 winc-app 线程/
-//! winit-ohos 队列/渲染器 per-slot 化（每槽一线程，`CURRENT_SLOT` 由各线程
-//! 启动时设定）。
+//! Step 2 起 Rust 侧状态 per-slot 化：每槽一个 winc-app 线程（线程名带槽号），
+//! 线程启动即设定两个 thread-local 槽位——本 crate 的呈现路由 `CURRENT_SLOT`
+//! 与 `winc_app::ohos`/winit-ohos 的 `set_current_slot`（双注册：winc-app 侧的
+//! 面板请求槽/兜底槽/打开队列与 winit-ohos 侧的事件队列都按线程槽寻址）。
+//! 胶水侧入口对 slot 只做范围校验（越界返回 -1/0/None，仅日志不崩溃）。
 //!
 //! ## 启动时序（C++ 侧，napi_init.cpp）
 //!
@@ -38,7 +38,7 @@
 //!    读出的最近授权工作区，无原生现场时兜底打开）；
 //! 4. `winc_ohos_attach_window(slot, nativeWindow, w, h, scale)`（surface 回调里
 //!    同样调用）；
-//! 5. `winc_ohos_start_app(slot)` —— 派生 winc-app 线程，EventLoop 在其上运行。
+//! 5. `winc_ohos_start_app(slot)` —— 派生该槽的 winc-app 线程，EventLoop 在其上运行。
 //!
 //! ## panic 安全
 //!
@@ -62,10 +62,11 @@ fn valid_slot(slot: u32) -> bool {
     slot < MAX_SLOTS
 }
 
-/// winc-app 线程句柄。`Mutex` 而非 `OnceLock`：`winc_ohos_start_app` 需要读
-/// `is_finished()` 判活，且要在持锁期间完成检查+写入（防止并发双重启动）。
-/// Step 1 单实例：全局一份（slot 0）；Step 2 改为 `[MAX_SLOTS]` 数组。
-static APP_THREAD: Mutex<Option<JoinHandle<()>>> = const { Mutex::new(None) };
+/// winc-app 线程句柄表（P4-A multiton，Step 2：每槽一个）。`Mutex` 包数组：
+/// `winc_ohos_start_app` 要在持锁期间完成读 `is_finished()` 判活 + 写入
+/// （防止并发双重启动同槽）。
+static APP_THREADS: Mutex<[Option<JoinHandle<()>>; MAX_SLOTS as usize]> =
+    Mutex::new([const { None }; MAX_SLOTS as usize]);
 
 // ===================== 呈现（Rust→C++ 回调注册，v11 trampoline） =====================
 
@@ -76,8 +77,8 @@ type PresentFn = extern "C" fn(slot: u32, pixels: *const u32, width: u32, height
 static PRESENT_FN: Mutex<Option<PresentFn>> = const { Mutex::new(None) };
 
 // 当前线程的实例槽位（呈现路由键）。cpui-render 的 hook 是进程级单例（签名
-// pixels,w,h，无 slot），多实例靠它区分：Step 2 每个槽位的 winc-app 线程启动时
-// 设定自己的槽位，draw() 经 trampoline 补上 slot 再调 C++。Step 1 单实例恒 0。
+// pixels,w,h，无 slot），多实例靠它区分：每个槽位的 winc-app 线程启动时设定
+// 自己的槽位，draw() 经 trampoline 补上 slot 再调 C++。
 thread_local! {
     static CURRENT_SLOT: Cell<u32> = const { Cell::new(0) };
 }
@@ -110,9 +111,10 @@ extern "C" fn present_trampoline(pixels: *const u32, width: u32, height: u32) ->
 /// CursorMoved+逐 path DroppedFile）。
 /// v11（P4-A 多窗口 multiton）：实例级入口全部增加 `slot` 首参（xcomp.cpp
 /// 槽表分配，component 指针路由）；呈现回调签名带 slot，经 thread-local
-/// `CURRENT_SLOT` trampoline 分发（cpui-render 零改动）。**Step 1：Rust 侧
-/// 状态仍单份，仅 slot 0 完整可用**（`start_app` 其余槽位返回 3），Step 2
-/// per-slot 化。
+/// `CURRENT_SLOT` trampoline 分发（cpui-render 零改动）。Step 2：Rust 侧状态
+/// per-slot 化——每槽一个 winc-app 线程（三处 thread-local 槽位注册），
+/// winit-ohos 队列/EventLoop/Window 与 winc-app 面板槽/兜底槽/打开队列全部
+/// 按槽隔离，`start_app` 放开全部 8 槽。
 #[no_mangle]
 pub extern "C" fn winc_ohos_version() -> u32 {
     11
@@ -132,43 +134,53 @@ pub extern "C" fn winc_ohos_set_env(name: *const c_char, value: *const c_char) -
     0
 }
 
-/// 启动 winc-app 线程（幂等）。返回 0 = 已在运行或本次成功启动；
-/// 1 = 线程已结束（run 返回/panic，不自动重启）；2 = 派生失败；
-/// 3 = 槽位暂不支持（Step 1 状态单份，仅 slot 0 可用，Step 2 解除）；
+/// 启动 winc-app 线程（幂等，每槽独立）。返回 0 = 该槽已在运行或本次成功
+/// 启动；1 = 该槽线程已结束（run 返回/panic，不自动重启）；2 = 派生失败；
 /// -1 = slot 越界（>= MAX_SLOTS）。
+///
+/// 线程闭包先做三处槽位注册再进 [`winc_app::run`]：本 crate 的呈现路由
+/// `CURRENT_SLOT`、`winc_app::ohos::set_current_slot`、winit-ohos 的
+/// `set_current_slot`（双 thread-local）——winc-app 线程上的全部状态寻址
+/// （面板槽/兜底槽/打开队列/事件队列/EventLoop/Window/代理）由此落在该槽。
 #[no_mangle]
 pub extern "C" fn winc_ohos_start_app(slot: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    if slot != 0 {
-        // Step 1：状态单份，仅槽 0 可用；Step 2 per-slot 化后按槽派生线程。
-        return 3;
-    }
-    let mut handle_slot = APP_THREAD.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(handle) = handle_slot.as_ref() {
+    let mut threads = APP_THREADS.lock().unwrap_or_else(PoisonError::into_inner);
+    let slot_entry = &mut threads[slot as usize];
+    if let Some(handle) = slot_entry.as_ref() {
         return if handle.is_finished() { 1 } else { 0 };
     }
     match std::thread::Builder::new()
-        .name("winc-app".to_owned())
-        .spawn(winc_app::run)
+        .name(format!("winc-app-{slot}"))
+        .spawn(move || {
+            CURRENT_SLOT.with(|cell| cell.set(slot));
+            if !winc_app::ohos::set_current_slot(slot) {
+                return;
+            }
+            if !winit_ohos::set_current_slot(slot) {
+                return;
+            }
+            winc_app::run();
+        })
     {
         Ok(handle) => {
-            *handle_slot = Some(handle);
+            *slot_entry = Some(handle);
             0
         }
         Err(_) => 2,
     }
 }
 
-/// winc-app 线程是否仍在运行（诊断/看门用）。Step 1 状态单份：slot 仅校验。
+/// winc-app 线程是否仍在运行（诊断/看门用，每槽独立）。
 #[no_mangle]
 pub extern "C" fn winc_ohos_app_running(slot: u32) -> u32 {
     if !valid_slot(slot) {
         return 0;
     }
-    let handle_slot = APP_THREAD.lock().unwrap_or_else(PoisonError::into_inner);
-    u32::from(handle_slot.as_ref().is_some_and(|handle| !handle.is_finished()))
+    let threads = APP_THREADS.lock().unwrap_or_else(PoisonError::into_inner);
+    u32::from(threads[slot as usize].as_ref().is_some_and(|handle| !handle.is_finished()))
 }
 
 // ===================== 呈现（Rust→C++ 回调注册） =====================
@@ -202,30 +214,30 @@ pub extern "C" fn winc_ohos_attach_window(
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::attach_native_window(native_window);
-    winit_ohos::inject_resized(width, height);
+    winit_ohos::attach_native_window(slot, native_window);
+    winit_ohos::inject_resized(slot, width, height);
     if scale > 0.0 {
-        winit_ohos::inject_scale_factor(scale);
+        winit_ohos::inject_scale_factor(slot, scale);
     }
-    winit_ohos::inject_resumed();
+    winit_ohos::inject_resumed(slot);
     // PC 形态：surface 附着即窗口可见且有焦点。API 12 的 surface show 回调只在
     // hide→show 转换时触发（真机观测：启动不触发），不在此注入焦点的话 winc-app
     // 永远认为窗口失焦——光标不绘制、不闪烁（blink 门控要求 window.focused）。
     // 后台切换的失焦/复焦由 OnSurfaceHide/Show 回调对称维护。
-    winit_ohos::inject_focused(true);
+    winit_ohos::inject_focused(slot, true);
     0
 }
 
-/// surface 销毁：清空原生窗口句柄（window_handle 之后报 Unavailable，
+/// surface 销毁：清空该槽的原生窗口句柄（window_handle 之后报 Unavailable，
 /// 避免交出悬垂指针）并注入后台态。返回 0；-1 = slot 越界。
 #[no_mangle]
 pub extern "C" fn winc_ohos_detach_window(slot: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::detach_native_window();
-    winit_ohos::inject_focused(false);
-    winit_ohos::inject_suspended();
+    winit_ohos::detach_native_window(slot);
+    winit_ohos::inject_focused(slot, false);
+    winit_ohos::inject_suspended(slot);
     0
 }
 
@@ -235,7 +247,7 @@ pub extern "C" fn winc_ohos_surface_changed(slot: u32, width: u32, height: u32) 
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_resized(width, height);
+    winit_ohos::inject_resized(slot, width, height);
     0
 }
 
@@ -246,7 +258,7 @@ pub extern "C" fn winc_ohos_scale_changed(slot: u32, scale: f64) -> i32 {
         return -1;
     }
     if scale > 0.0 {
-        winit_ohos::inject_scale_factor(scale);
+        winit_ohos::inject_scale_factor(slot, scale);
     }
     0
 }
@@ -257,7 +269,7 @@ pub extern "C" fn winc_ohos_focused(slot: u32, focused: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_focused(focused != 0);
+    winit_ohos::inject_focused(slot, focused != 0);
     0
 }
 
@@ -267,7 +279,7 @@ pub extern "C" fn winc_ohos_close_requested(slot: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_close_requested();
+    winit_ohos::inject_close_requested(slot);
     0
 }
 
@@ -290,6 +302,7 @@ pub extern "C" fn winc_ohos_key_event(
         return -1;
     }
     winit_ohos::inject_keyboard_event(
+        slot,
         keycode,
         pressed != 0,
         repeat != 0,
@@ -305,7 +318,7 @@ pub extern "C" fn winc_ohos_cursor_moved(slot: u32, x: f64, y: f64, modifiers: u
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_cursor_moved(x, y, modifiers);
+    winit_ohos::inject_cursor_moved(slot, x, y, modifiers);
     0
 }
 
@@ -318,7 +331,7 @@ pub extern "C" fn winc_ohos_modifiers_reset(slot: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_modifiers(0);
+    winit_ohos::inject_modifiers(slot, 0);
     0
 }
 
@@ -339,7 +352,7 @@ pub extern "C" fn winc_ohos_mouse_input(slot: u32, button: u32, pressed: u32, mo
         0x10 => 4, // Forward
         _ => return 0,
     };
-    winit_ohos::inject_mouse_input(index, pressed != 0, modifiers);
+    winit_ohos::inject_mouse_input(slot, index, pressed != 0, modifiers);
     0
 }
 
@@ -349,7 +362,7 @@ pub extern "C" fn winc_ohos_mouse_wheel(slot: u32, notches: f64, modifiers: u32)
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_mouse_wheel(notches, modifiers);
+    winit_ohos::inject_mouse_wheel(slot, notches, modifiers);
     0
 }
 
@@ -363,7 +376,7 @@ pub extern "C" fn winc_ohos_touch(slot: u32, phase: u32, x: f64, y: f64, id: u64
     if phase > 3 {
         return 0;
     }
-    winit_ohos::inject_touch(phase as u8, x, y, id, force);
+    winit_ohos::inject_touch(slot, phase as u8, x, y, id, force);
     0
 }
 
@@ -379,7 +392,7 @@ pub extern "C" fn winc_ohos_drag_hover(slot: u32, x: f64, y: f64) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_drag_hover(x, y);
+    winit_ohos::inject_drag_hover(slot, x, y);
     0
 }
 
@@ -390,7 +403,7 @@ pub extern "C" fn winc_ohos_drag_leave(slot: u32) -> i32 {
     if !valid_slot(slot) {
         return -1;
     }
-    winit_ohos::inject_drag_leave();
+    winit_ohos::inject_drag_leave(slot);
     0
 }
 
@@ -425,7 +438,7 @@ pub extern "C" fn winc_ohos_drag_drop(
             list.push(std::path::PathBuf::from(raw));
         }
     }
-    winit_ohos::inject_drag_drop(x, y, list);
+    winit_ohos::inject_drag_drop(slot, x, y, list);
     0
 }
 
@@ -438,7 +451,7 @@ pub extern "C" fn winc_ohos_ime_allowed(slot: u32) -> u32 {
     if !valid_slot(slot) {
         return 0;
     }
-    u32::from(winit_ohos::is_ime_allowed())
+    u32::from(winit_ohos::is_ime_allowed(slot))
 }
 
 /// 取走 `Window::set_ime_cursor_area` 上报的光标区（物理像素 x/y/w/h），
@@ -448,7 +461,7 @@ pub extern "C" fn winc_ohos_take_ime_cursor_area(slot: u32, out_area: *mut f64) 
     if !valid_slot(slot) || out_area.is_null() {
         return 0;
     }
-    match winit_ohos::take_ime_cursor_area() {
+    match winit_ohos::take_ime_cursor_area(slot) {
         Some((x, y, w, h)) => {
             unsafe {
                 *out_area = x;
@@ -478,7 +491,7 @@ pub extern "C" fn winc_ohos_ime_commit(slot: u32, text: *const c_char) -> u32 {
     let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
     match std::str::from_utf8(bytes) {
         Ok(text) => {
-            winit_ohos::inject_ime_commit(text.to_string());
+            winit_ohos::inject_ime_commit(slot, text.to_string());
             1
         }
         Err(_) => 0,
@@ -493,7 +506,7 @@ pub extern "C" fn winc_ohos_ime_delete_left(slot: u32, count: u32) -> u32 {
     if !valid_slot(slot) {
         return 0;
     }
-    winit_ohos::inject_ime_delete_left(count);
+    winit_ohos::inject_ime_delete_left(slot, count);
     0
 }
 
@@ -506,7 +519,7 @@ pub extern "C" fn winc_ohos_ime_enter(slot: u32) -> u32 {
     if !valid_slot(slot) {
         return 0;
     }
-    winit_ohos::inject_ime_enter();
+    winit_ohos::inject_ime_enter(slot);
     0
 }
 
@@ -528,7 +541,7 @@ pub extern "C" fn winc_ohos_take_pick_request(
     if !valid_slot(slot) || out_panel.is_null() || out_name.is_null() || out_name_len == 0 {
         return 0;
     }
-    let Some((panel, name)) = winc_app::ohos::poll_pick_request() else {
+    let Some((panel, name)) = winc_app::ohos::poll_pick_request(slot) else {
         return 0;
     };
     let bytes = name.as_bytes();
@@ -555,7 +568,7 @@ pub extern "C" fn winc_ohos_pick_result(slot: u32, path: *const c_char) -> i32 {
         let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
         (!raw.is_empty()).then(|| std::path::PathBuf::from(raw))
     };
-    winc_app::ohos::pick_result(path);
+    winc_app::ohos::pick_result(slot, path);
     0
 }
 
@@ -571,7 +584,7 @@ pub extern "C" fn winc_ohos_pick_failed(slot: u32, message: *const c_char) -> i3
     } else {
         unsafe { CStr::from_ptr(message) }.to_string_lossy().into_owned()
     };
-    winc_app::ohos::pick_failed(message);
+    winc_app::ohos::pick_failed(slot, message);
     0
 }
 
@@ -587,7 +600,7 @@ pub extern "C" fn winc_ohos_set_startup_folder(slot: u32, path: *const c_char) -
     if !path.is_null() {
         let raw = unsafe { CStr::from_ptr(path) }.to_string_lossy().into_owned();
         if !raw.is_empty() {
-            winc_app::ohos::put_startup_folder(std::path::PathBuf::from(raw));
+            winc_app::ohos::put_startup_folder(slot, std::path::PathBuf::from(raw));
         }
     }
     0
@@ -612,7 +625,7 @@ pub extern "C" fn winc_ohos_take_open_request(
     if !valid_slot(slot) || out_kind.is_null() || out_target.is_null() || out_target_len == 0 {
         return 0;
     }
-    let Some((kind, target)) = winc_app::ohos::poll_open_request() else {
+    let Some((kind, target)) = winc_app::ohos::poll_open_request(slot) else {
         return 0;
     };
     let bytes = target.as_bytes();
